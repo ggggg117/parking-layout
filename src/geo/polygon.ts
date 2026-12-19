@@ -2,14 +2,13 @@
  * clipper2 のラッパーと多角形のユーティリティ。
  *
  * - clipper2 には「ローカル座標（平面直角座標 − ローカル原点）× 1000 を整数に丸めたもの」を渡す（mm 単位）。
- *   平面直角座標のままだと値が 10⁸ mm 台になり、clipper2-js（64bit 整数を Number で扱う）の
+ *   平面直角座標のままだと値が 10⁸ mm 台になり、64bit 整数を Number で扱う JavaScript の実装では
  *   外積が 2⁵³ を超えうるため（設計書 §4.1、R4）。
  * - 外周は反時計回り（CCW）、穴は時計回り（CW）。y 軸は北向き（上向き）。
  * - React・DOM・Worker には依存しない純粋関数だけを置く。
  *
- * 既知の問題（2026-12-19）：clipper2-js 1.2.4 には移植時の不具合があり、offset（InflatePaths）が
- * 誤った形を返し、splitIslands（PolyTree）が空になる。原因と対応方針は docs/M1_report.md を参照。
- * 差し替えるまで、この 2 つを使う処理は書かない。
+ * ライブラリ：clipper2-ts 3.0.1（バージョン固定）。仕様の clipper2-js 1.2.4 はオフセットと
+ * PolyTree に移植時の不具合があるため差し替えた（docs/DECISIONS.md M1-2、docs/M1_report.md 7.1）。
  */
 
 import {
@@ -19,13 +18,15 @@ import {
   EndType,
   FillRule,
   JoinType,
-  Path64,
-  Paths64,
   PolyTree64,
+  type Path64,
+  type Paths64,
   type PolyPath64,
-} from 'clipper2-js';
+} from 'clipper2-ts';
 import type { PolygonM, Ring } from '../domain/types';
 import { EPS_M, MM_PER_M, cross, distance, sub, type Vec2 } from './vec';
+
+export type { Path64, Paths64 };
 
 // ---------------------------------------------------------------------------
 // ローカル座標フレーム（m の浮動小数点 ⇔ mm の整数）
@@ -65,9 +66,7 @@ export class LocalFrame {
   }
 
   ringToPath(ring: Ring): Path64 {
-    const path = new Path64();
-    for (const v of ring) path.push({ x: this.toIntX(v.x), y: this.toIntY(v.y) });
-    return path;
+    return ring.map((v) => ({ x: this.toIntX(v.x), y: this.toIntY(v.y) }));
   }
 
   pathToRing(path: Path64): Ring {
@@ -75,16 +74,19 @@ export class LocalFrame {
   }
 
   polygonToPaths(poly: PolygonM): Paths64 {
-    const paths = new Paths64();
-    paths.push(this.ringToPath(ensureCCW(poly.outer)));
-    for (const h of poly.holes) paths.push(this.ringToPath(ensureCW(h)));
-    return paths;
+    return [
+      this.ringToPath(ensureCCW(poly.outer)),
+      ...poly.holes.map((h) => this.ringToPath(ensureCW(h))),
+    ];
+  }
+
+  /** 複数の多角形（穴を含む）をまとめて Paths64 にする */
+  polygonsToPaths(polys: readonly PolygonM[]): Paths64 {
+    return polys.flatMap((p) => this.polygonToPaths(p));
   }
 
   ringsToPaths(rings: readonly Ring[]): Paths64 {
-    const paths = new Paths64();
-    for (const r of rings) paths.push(this.ringToPath(r));
-    return paths;
+    return rings.map((r) => this.ringToPath(r));
   }
 
   islandToPolygon(island: IntIsland): PolygonM {
@@ -111,21 +113,30 @@ const JOIN: Record<JoinKind, JoinType> = {
 export const MITER_LIMIT = 2;
 
 export function union(a: Paths64, b?: Paths64): Paths64 {
-  return Clipper.Union(a, b, FillRule.NonZero);
+  return b === undefined
+    ? Clipper.union(a, FillRule.NonZero)
+    : Clipper.union(a, b, FillRule.NonZero);
 }
 
 export function difference(a: Paths64, b: Paths64): Paths64 {
-  return Clipper.Difference(a, b, FillRule.NonZero);
+  if (b.length === 0) return union(a);
+  return Clipper.difference(a, b, FillRule.NonZero);
 }
 
 export function intersect(a: Paths64, b: Paths64): Paths64 {
-  return Clipper.Intersect(a, b, FillRule.NonZero);
+  return Clipper.intersect(a, b, FillRule.NonZero);
 }
 
-/** 多角形を deltaM [m] だけ外側（負なら内側）にオフセットする */
+/**
+ * 多角形を deltaM [m] だけ外側（負なら内側）にオフセットする。
+ * 留め継ぎ（miter）なので、凸の角（建物の角、敷地の出隅）は直角のまま残る。
+ * 内側へのオフセットでは、入隅（内角 > 180°）も直角の角になる。正確な「距離 deltaM 以内を削る」
+ * （入隅は円弧）よりも、入隅の近くを (1 − π/4)·deltaM² だけ多く削るので、安全側になる。
+ */
 export function offset(paths: Paths64, deltaM: number, join: JoinKind = 'miter'): Paths64 {
-  if (paths.length === 0) return new Paths64();
-  return Clipper.InflatePaths(paths, deltaM * MM_PER_M, JOIN[join], EndType.Polygon, MITER_LIMIT);
+  if (paths.length === 0) return [];
+  if (Math.abs(deltaM) * MM_PER_M < 0.5) return union(paths);
+  return Clipper.inflatePaths(paths, deltaM * MM_PER_M, JOIN[join], EndType.Polygon, MITER_LIMIT);
 }
 
 /** 面積 [m²]（外周は正、穴は負として合計する） */
@@ -143,15 +154,15 @@ export interface IntIsland {
 export function splitIslands(paths: Paths64): IntIsland[] {
   const tree = new PolyTree64();
   const c = new Clipper64();
-  c.addSubjectPaths(paths);
-  c.executePolyTree(ClipType.Union, FillRule.NonZero, tree);
+  c.addSubject(paths);
+  c.execute(ClipType.Union, FillRule.NonZero, tree);
   const out: IntIsland[] = [];
   const visitOuter = (node: PolyPath64): void => {
-    if (!node.polygon) return;
-    const island: IntIsland = { outer: node.polygon, holes: [] };
+    if (!node.poly) return;
+    const island: IntIsland = { outer: node.poly, holes: [] };
     for (let i = 0; i < node.count; i++) {
       const hole = node.child(i);
-      if (hole.polygon) island.holes.push(hole.polygon);
+      if (hole.poly) island.holes.push(hole.poly);
       for (let j = 0; j < hole.count; j++) visitOuter(hole.child(j));
     }
     out.push(island);
@@ -167,10 +178,7 @@ export function islandAreaM2(island: IntIsland): number {
 }
 
 export function islandToPaths(island: IntIsland): Paths64 {
-  const p = new Paths64();
-  p.push(island.outer);
-  for (const h of island.holes) p.push(h);
-  return p;
+  return [island.outer, ...island.holes];
 }
 
 /** 面積が minAreaM2 未満の島を捨てる */
@@ -420,7 +428,6 @@ export function containsConvexRing(A: PolygonM, ring: Ring, tol: number = EPS_M)
 }
 
 // 別の方法による包含判定（M4 のプロパティテストで containsConvexRing と突き合わせる）は、
-// 「ring − offset(A, +tol) が空」で判定する予定。オフセットが必要なため、
-// clipper ライブラリの扱いが決まってから追加する（M1 報告の質問を参照）。
+// 「ring − offset(A, +tol) が空」で判定する予定（M4 で追加する）。
 // 注意：「ring − A の面積が小さい」で判定する方法は使わない。区画の角が 10cm はみ出しても
 // はみ出した部分の面積は小さく、収まっていると誤判定するため。

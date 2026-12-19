@@ -84,23 +84,17 @@ describe('clipper2 の演算', () => {
     expect(signedArea(rect(0, 0, 30, 50))).toBeCloseTo(1500, 9);
   });
 
-  // clipper2-js 1.2.4 の不具合で失敗する（offset は前の頂点の法線を更新しない、PolyTree は空になる）。
-  // it.fails は「失敗すること」を確認する。ライブラリを差し替えたら it に戻す（docs/M1_report.md）。
-  it.fails('内側へのオフセット（セットバック）', () => {
+  it('内側へのオフセット（セットバック）', () => {
     expect(areaM2(offset(f.ringsToPaths([rect(0, 0, 30, 50)]), -2))).toBeCloseTo(26 * 46, 6);
   });
 
-  // clipper2-js 1.2.4 の不具合で失敗する（offset は前の頂点の法線を更新しない、PolyTree は空になる）。
-  // it.fails は「失敗すること」を確認する。ライブラリを差し替えたら it に戻す（docs/M1_report.md）。
-  it.fails('外側へのオフセット（歩行帯）は角が直角のまま', () => {
+  it('外側へのオフセット（歩行帯）は角が直角のまま', () => {
     const out = offset(f.ringsToPaths([rect(0, 0, 13, 18)]), 1.5);
     expect(areaM2(out)).toBeCloseTo(16 * 21, 6);
     expect(out[0]?.length).toBe(4);
   });
 
-  // clipper2-js 1.2.4 の不具合で失敗する（offset は前の頂点の法線を更新しない、PolyTree は空になる）。
-  // it.fails は「失敗すること」を確認する。ライブラリを差し替えたら it に戻す（docs/M1_report.md）。
-  it.fails('L 字の入隅（270°）でも、内側へのオフセットが正しい', () => {
+  it('L 字の入隅（270°）でも、内側へのオフセットが正しい', () => {
     const L: Ring = [
       { x: 0, y: 0 },
       { x: 40, y: 0 },
@@ -111,6 +105,31 @@ describe('clipper2 の演算', () => {
     ];
     // 幅 20 の腕 2 本。1m 内側にすると 38×18 + 18×20 = 684 + 360
     expect(areaM2(offset(f.ringsToPaths([L]), -1))).toBeCloseTo(38 * 18 + 18 * 20, 6);
+  });
+
+  it('和の結果に、同じ頂点が続けて残らない', () => {
+    const u = union(f.ringsToPaths([rect(0, 0, 10, 10)]), f.ringsToPaths([rect(5, 0, 10, 10)]));
+    expect(u).toHaveLength(1);
+    const path = u[0] ?? [];
+    for (let i = 0; i < path.length; i++) {
+      const a = path[i];
+      const b = path[(i + 1) % path.length];
+      expect(a?.x === b?.x && a?.y === b?.y).toBe(false);
+    }
+  });
+
+  it('平面直角座標の大きな値（ローカル原点を引いたあと）でも、オフセットが正しい', () => {
+    const site = translate(rect(0, 0, 30, 50), { x: -140_000.25, y: 290_000.75 });
+    const g = LocalFrame.fromRings([site]);
+    expect(areaM2(offset(g.ringsToPaths([site]), -2))).toBeCloseTo(26 * 46, 6);
+  });
+
+  it('オフセット量が 0 なら形は変わらない', () => {
+    expect(areaM2(offset(f.ringsToPaths([rect(0, 0, 30, 50)]), 0))).toBeCloseTo(1500, 9);
+  });
+
+  it('内側へのオフセットで消える細い形は、空になる', () => {
+    expect(offset(f.ringsToPaths([rect(0, 0, 3, 50)]), -2)).toHaveLength(0);
   });
 
   it('和・差', () => {
@@ -124,17 +143,13 @@ describe('clipper2 の演算', () => {
 describe('島への分割と破片の除去', () => {
   const f = new LocalFrame({ x: 0, y: 0 });
 
-  // clipper2-js 1.2.4 の不具合で失敗する（offset は前の頂点の法線を更新しない、PolyTree は空になる）。
-  // it.fails は「失敗すること」を確認する。ライブラリを差し替えたら it に戻す（docs/M1_report.md）。
-  it.fails('離れた 2 つの長方形は 2 つの島になる', () => {
+  it('離れた 2 つの長方形は 2 つの島になる', () => {
     const islands = splitIslands(f.ringsToPaths([rect(0, 0, 10, 10), rect(20, 0, 10, 10)]));
     expect(islands).toHaveLength(2);
     expect(islands.every((is) => is.holes.length === 0)).toBe(true);
   });
 
-  // clipper2-js 1.2.4 の不具合で失敗する（offset は前の頂点の法線を更新しない、PolyTree は空になる）。
-  // it.fails は「失敗すること」を確認する。ライブラリを差し替えたら it に戻す（docs/M1_report.md）。
-  it.fails('穴のある多角形は、穴を 1 つ持つ 1 つの島になる', () => {
+  it('穴のある多角形は、穴を 1 つ持つ 1 つの島になる', () => {
     const A = difference(
       f.ringsToPaths([rect(0, 0, 40, 40)]),
       f.ringsToPaths([rect(15, 15, 10, 10)]),
@@ -150,9 +165,7 @@ describe('島への分割と破片の除去', () => {
     expect(polygonArea(poly)).toBeCloseTo(1500, 9);
   });
 
-  // clipper2-js 1.2.4 の不具合で失敗する（offset は前の頂点の法線を更新しない、PolyTree は空になる）。
-  // it.fails は「失敗すること」を確認する。ライブラリを差し替えたら it に戻す（docs/M1_report.md）。
-  it.fails('穴の中にある島も取り出す', () => {
+  it('穴の中にある島も取り出す', () => {
     const ring = difference(
       f.ringsToPaths([rect(0, 0, 40, 40)]),
       f.ringsToPaths([rect(5, 5, 30, 30)]),
@@ -161,9 +174,7 @@ describe('島への分割と破片の除去', () => {
     expect(splitIslands(withInner)).toHaveLength(2);
   });
 
-  // clipper2-js 1.2.4 の不具合で失敗する（offset は前の頂点の法線を更新しない、PolyTree は空になる）。
-  // it.fails は「失敗すること」を確認する。ライブラリを差し替えたら it に戻す（docs/M1_report.md）。
-  it.fails('1㎡ 未満の破片を捨てる', () => {
+  it('1㎡ 未満の破片を捨てる', () => {
     const islands = splitIslands(f.ringsToPaths([rect(0, 0, 10, 10), rect(20, 0, 0.9, 1)]));
     expect(dropFragments(islands, 1)).toHaveLength(1);
   });
