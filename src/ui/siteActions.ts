@@ -1,5 +1,5 @@
 /**
- * 敷地の作図・編集の操作（地図と入力パネルの両方から使う）。
+ * 敷地と除外エリアの作図・編集の操作（地図と入力パネルの両方から使う）。
  * ストアの更新と、系番号の自動判定（国土地理院の逆ジオコーダ）をまとめる。
  */
 
@@ -15,8 +15,8 @@ import {
 } from '../geo/projection';
 import { isSimpleRing, ringCentroid } from '../geo/polygon';
 import { ringFromLegs } from '../geo/siteMetrics';
-import { useProjectStore } from '../store/projectStore';
-import { useUiStore } from '../store/uiStore';
+import { useProjectStore, type SiteEditResult } from '../store/projectStore';
+import { useUiStore, type DrawTarget } from '../store/uiStore';
 import type { SiteDrawController } from './siteDraw';
 
 let controller: SiteDrawController | null = null;
@@ -73,19 +73,75 @@ export function finishDrawing(lngLats: LngLat[]): void {
   void runZoneDetection();
 }
 
-/** 地図上で頂点を動かした・追加した・削除した */
+/** 付け替えられずに消えた出入口のお知らせ */
+export function removedEntrancesNotice(n: number): string | null {
+  return n > 0 ? `出入口 ${n} か所を新しい辺に付け替えられなかったため、削除しました。` : null;
+}
+
+/** 地図上で敷地の頂点を動かした・追加した・削除した */
 export function applyMapEdit(lngLats: LngLat[]): void {
   const st = useProjectStore.getState();
   const site = st.project.site;
   if (!site) return;
   const ring = ringToPlane(lngLats, site.epsgZone);
-  if (lngLats.length < 3 || !isSimpleRing(ring)) {
+  const r: SiteEditResult =
+    lngLats.length >= 3 && isSimpleRing(ring) ? st.editSiteOuter(ring) : { ok: false };
+  if (!r.ok) {
     useUiStore.getState().setNotice('辺が交差するため、その位置には動かせません。');
     controller?.showSite(ringToLngLat(site.boundary.outer, site.epsgZone));
     return;
   }
-  st.setSiteOuter(ring, site.epsgZone, st.project.zoneSource);
+  useUiStore.getState().setNotice(removedEntrancesNotice(r.removedEntrances));
+}
+
+/** ストアの除外エリア（経緯度） */
+export function exclusionLngLats(): Array<{ id: string; ring: LngLat[] }> {
+  const p = useProjectStore.getState().project;
+  const site = p.site;
+  if (!site) return [];
+  return p.exclusions.map((x) => ({ id: x.id, ring: ringToLngLat(x.polygon, site.epsgZone) }));
+}
+
+/** 地図上で除外エリアを閉じた */
+export function finishExclusionDrawing(id: string, lngLats: LngLat[]): void {
+  const ui = useUiStore.getState();
+  const st = useProjectStore.getState();
+  const site = st.project.site;
+  ui.setDraft([]);
+  ui.setDrawTarget('site');
+  ui.setDrawMode(site ? 'editing' : 'idle');
+  const ring = site ? ringToPlane(lngLats, site.epsgZone) : [];
+  if (!site || ring.length < 3 || !isSimpleRing(ring)) {
+    ui.setNotice('除外エリアにできませんでした（頂点が 3 つ未満か、辺が交差しています）。');
+    controller?.showExclusions(exclusionLngLats());
+    controller?.enterEditMode();
+    return;
+  }
+  st.addExclusion({ id, polygon: ring });
+  ui.setNotice(null);
+  ui.setSelectedExclusionId(id);
+  controller?.selectExclusion(id);
+}
+
+/** 地図上で除外エリアの頂点を動かした・追加した・削除した */
+export function applyExclusionEdit(id: string, lngLats: LngLat[]): void {
+  const st = useProjectStore.getState();
+  const site = st.project.site;
+  if (!site) return;
+  const ring = ringToPlane(lngLats, site.epsgZone);
+  if (!st.updateExclusion(id, ring)) {
+    useUiStore.getState().setNotice('辺が交差するため、その位置には動かせません。');
+    controller?.showExclusions(exclusionLngLats());
+    return;
+  }
   useUiStore.getState().setNotice(null);
+}
+
+/** 除外エリアを選択して、地図上で頂点を動かせるようにする */
+export function selectExclusion(id: string | null): void {
+  useUiStore.getState().setSelectedExclusionId(id);
+  if (id) controller?.selectExclusion(id);
+  else controller?.enterEditMode();
 }
 
 /** 数値で作図：開始点（経緯度）と、長さ・方位角の列から敷地を作る */
@@ -108,21 +164,29 @@ export function createSiteFromLegs(
   return true;
 }
 
-export function startDrawing(): void {
-  useUiStore.getState().setNotice(null);
-  useUiStore.getState().setDrawMode('drawing');
-  controller?.startDrawing();
+export function startDrawing(target: DrawTarget = 'site'): void {
+  const ui = useUiStore.getState();
+  ui.setNotice(null);
+  ui.setPlacing('none');
+  ui.setDrawTarget(target);
+  ui.setDrawMode('drawing');
+  controller?.startDrawing(target);
 }
 
 export function cancelDrawing(): void {
   controller?.cancelDrawing();
-  useUiStore.getState().setDrawMode(useProjectStore.getState().project.site ? 'editing' : 'idle');
+  const ui = useUiStore.getState();
+  ui.setDrawTarget('site');
+  ui.setDrawMode(useProjectStore.getState().project.site ? 'editing' : 'idle');
 }
 
 export function clearSite(): void {
   useProjectStore.getState().clearSite();
-  useUiStore.getState().setZoneDetection({ status: 'idle', result: null });
-  useUiStore.getState().setDrawMode('idle');
+  const ui = useUiStore.getState();
+  ui.setZoneDetection({ status: 'idle', result: null });
+  ui.setDrawMode('idle');
+  ui.setPlacing('none');
+  ui.setSelectedExclusionId(null);
 }
 
 export function setZoneManually(zone: PlaneZone): void {

@@ -7,10 +7,20 @@ import type { LngLat, ZoneDetection } from '../geo/projection';
 
 export type Basemap = 'std' | 'photo';
 export type DrawMode = 'idle' | 'drawing' | 'editing';
+/** 何を描いているか（drawMode が 'drawing' のとき） */
+export type DrawTarget = 'site' | 'exclusion';
+/** 地図のクリックで置くもの */
+export type Placing = 'none' | 'entrance';
 
 export interface UiState {
   basemap: Basemap;
   drawMode: DrawMode;
+  drawTarget: DrawTarget;
+  placing: Placing;
+  /** 配置可能領域を地図に表示する */
+  showBuildable: boolean;
+  /** 選択中の除外エリア */
+  selectedExclusionId: string | null;
   /** 作図中の頂点（経緯度）。カーソルに追従する最後の頂点を含む */
   draft: LngLat[];
   /** 系番号の自動判定の状態 */
@@ -21,6 +31,10 @@ export interface UiState {
   mapCenter: LngLat;
   setBasemap: (b: Basemap) => void;
   setDrawMode: (m: DrawMode) => void;
+  setDrawTarget: (t: DrawTarget) => void;
+  setPlacing: (p: Placing) => void;
+  setShowBuildable: (v: boolean) => void;
+  setSelectedExclusionId: (id: string | null) => void;
   setDraft: (d: LngLat[]) => void;
   setZoneDetection: (z: UiState['zoneDetection']) => void;
   setNotice: (msg: string | null) => void;
@@ -30,12 +44,20 @@ export interface UiState {
 export const useUiStore = create<UiState>()((set) => ({
   basemap: 'std',
   drawMode: 'idle',
+  drawTarget: 'site',
+  placing: 'none',
+  showBuildable: true,
+  selectedExclusionId: null,
   draft: [],
   zoneDetection: { status: 'idle', result: null },
   notice: null,
   mapCenter: [139.7671, 35.6812],
   setBasemap: (basemap) => set({ basemap }),
   setDrawMode: (drawMode) => set({ drawMode }),
+  setDrawTarget: (drawTarget) => set({ drawTarget }),
+  setPlacing: (placing) => set({ placing }),
+  setShowBuildable: (showBuildable) => set({ showBuildable }),
+  setSelectedExclusionId: (selectedExclusionId) => set({ selectedExclusionId }),
   setDraft: (draft) => set({ draft }),
   setZoneDetection: (zoneDetection) => set({ zoneDetection }),
   setNotice: (notice) => set({ notice }),

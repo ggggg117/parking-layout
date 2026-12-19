@@ -96,3 +96,35 @@ export function reprojectBuilding(b: Building, from: PlaneZone, to: PlaneZone): 
     rotationDeg: normalizeDeg360(radToDeg(Math.atan2(d.y, d.x))),
   };
 }
+
+/** 辺 a → b の外向きの法線（反時計回りの外周のとき、進行方向の右側） */
+function outwardNormal(a: Vec2, b: Vec2): Vec2 | null {
+  const d = sub(b, a);
+  const len = Math.hypot(d.x, d.y);
+  if (!(len > 0)) return null;
+  return { x: d.y / len, y: -d.x / len };
+}
+
+/**
+ * 建物を新しく置くときの位置と向き。
+ * 中心は敷地の重心。道路に接する辺があれば、最も長い道路の辺の外向き（道路の側）に正面を向ける。
+ * 道路の辺がなければ正面は北（rotationDeg = 0）。外周は反時計回りとする。
+ */
+export function defaultBuildingPlacement(
+  outer: Ring,
+  roadEdges: readonly number[],
+): { center: Vec2; rotationDeg: number } {
+  const center = ringCentroid(outer);
+  const n = outer.length;
+  let best: { len: number; normal: Vec2 } | null = null;
+  for (const i of roadEdges) {
+    const a = outer[i];
+    const b = outer[(i + 1) % n];
+    if (!a || !b || i < 0 || i >= n) continue;
+    const normal = outwardNormal(a, b);
+    if (!normal) continue;
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (!best || len > best.len) best = { len, normal };
+  }
+  return { center, rotationDeg: best ? rotationFacing(best.normal) : 0 };
+}

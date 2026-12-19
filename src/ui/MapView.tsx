@@ -1,5 +1,7 @@
 /**
- * 左側の地図。背景（地理院タイル）の切り替え、敷地の作図・頂点の編集、辺の長さ・内角・面積のラベル。
+ * 左側の地図。背景（地理院タイル）の切り替え、敷地と除外エリアの作図・頂点の編集、
+ * 辺の長さ・内角・面積のラベル、建物（ドラッグで移動・ハンドルで回転）、出入口（道路の辺にスナップ）、
+ * 配置可能領域の表示。
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -11,17 +13,36 @@ import {
   ringToLngLat,
   ringToPlane,
   toLngLat,
+  toPlane,
   type LngLat,
 } from '../geo/projection';
 import { siteMetrics, type SiteMetricsResult } from '../geo/siteMetrics';
-import type { PlaneZone } from '../domain/types';
+import type { Building, PlaneZone, PolygonM, Ring } from '../domain/types';
+import { buildingAxes, buildingEntrancePoint, rotationFacing } from '../domain/building';
+import { entranceGeometry } from '../domain/entrance';
+import { add, scale, sub } from '../geo/vec';
 import { useProjectStore } from '../store/projectStore';
 import { useUiStore, type Basemap } from '../store/uiStore';
 import { BASEMAP_LAYER, INITIAL_VIEW, createMapStyle } from './mapStyle';
 import { LabelLayer, type MapLabel } from './labelLayer';
 import { SiteDrawController } from './siteDraw';
-import { applyMapEdit, finishDrawing, registerSiteDraw } from './siteActions';
+import {
+  applyExclusionEdit,
+  applyMapEdit,
+  finishDrawing,
+  finishExclusionDrawing,
+  registerSiteDraw,
+} from './siteActions';
+import { moveEntranceTo, placeEntranceAt, roundRotation, setPlacingEntrance } from './inputActions';
+import { BUILDING_FILL_LAYER, OverlayLayers, type OverlayData } from './overlayLayers';
+import { currentStandards, useBuildable } from './derived';
 import { formatArea, formatDeg, formatLength } from './format';
+
+/** 回転のハンドルを置く、建物の正面からの距離 [m]（画面の操作用。基準値ではない） */
+const ROTATE_HANDLE_MIN_M = 5;
+const ROTATE_HANDLE_DEPTH_RATIO = 0.3;
+/** 新しい敷地が画面に対してこの割合より小さければ、敷地に寄せる */
+const FIT_MIN_RATIO = 0.2;
 
 function buildLabels(m: SiteMetricsResult, zone: PlaneZone, closed: boolean): MapLabel[] {
   const labels: MapLabel[] = [];
@@ -56,18 +77,52 @@ function buildLabels(m: SiteMetricsResult, zone: PlaneZone, closed: boolean): Ma
   return labels;
 }
 
+function rotateHandlePlane(b: Building) {
+  const { uy } = buildingAxes(b);
+  const dist = b.depthM / 2 + Math.max(ROTATE_HANDLE_MIN_M, ROTATE_HANDLE_DEPTH_RATIO * b.depthM);
+  return add(b.center, scale(uy, dist));
+}
+
+function polygonToLngLat(p: PolygonM, zone: PlaneZone): LngLat[][] {
+  return [ringToLngLat(p.outer, zone), ...p.holes.map((h) => ringToLngLat(h, zone))];
+}
+
+function ringsToLngLat(rings: Ring[], zone: PlaneZone): LngLat[][] {
+  return rings.map((r) => ringToLngLat(r, zone));
+}
+
+function makeHandleEl(className: string, title: string, text = ''): HTMLDivElement {
+  const el = document.createElement('div');
+  el.className = className;
+  el.title = title;
+  el.textContent = text;
+  return el;
+}
+
 export function MapView() {
   const containerRef = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<maplibregl.Map | null>(null);
   const [ready, setReady] = useState(false);
   const controllerRef = useRef<SiteDrawController | null>(null);
   const labelsRef = useRef<LabelLayer | null>(null);
+  const overlayRef = useRef<OverlayLayers | null>(null);
+  const rotateMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const rotatingRef = useRef(false);
+  const entranceMarkersRef = useRef(new Map<string, maplibregl.Marker>());
+  const draggingEntranceRef = useRef<string | null>(null);
 
   const basemap = useUiStore((s) => s.basemap);
   const setBasemap = useUiStore((s) => s.setBasemap);
   const draft = useUiStore((s) => s.draft);
   const drawMode = useUiStore((s) => s.drawMode);
+  const drawTarget = useUiStore((s) => s.drawTarget);
+  const placing = useUiStore((s) => s.placing);
+  const showBuildable = useUiStore((s) => s.showBuildable);
   const site = useProjectStore((s) => s.project.site);
+  const building = useProjectStore((s) => s.project.building);
+  const entrances = useProjectStore((s) => s.project.entrances);
+  const exclusions = useProjectStore((s) => s.project.exclusions);
+  const buildable = useBuildable();
 
   // 地図と Terra Draw を 1 回だけ作る
   useEffect(() => {
@@ -93,18 +148,61 @@ export function MapView() {
         onDraft: (lngLats) => useUiStore.getState().setDraft(lngLats),
         onDrawn: finishDrawing,
         onEdited: applyMapEdit,
+        onExclusionDrawn: finishExclusionDrawing,
+        onExclusionEdited: applyExclusionEdit,
       });
       controllerRef.current = ctrl;
       registerSiteDraw(ctrl);
+      overlayRef.current = new OverlayLayers(m);
       labelsRef.current = new LabelLayer(m);
       setReady(true);
     });
+
+    // 建物の本体をドラッグして動かす
+    m.on('mouseenter', BUILDING_FILL_LAYER, () => {
+      const ui = useUiStore.getState();
+      if (ui.drawMode !== 'drawing' && ui.placing === 'none') m.getCanvas().style.cursor = 'move';
+    });
+    m.on('mouseleave', BUILDING_FILL_LAYER, () => {
+      m.getCanvas().style.cursor = '';
+    });
+    m.on('mousedown', BUILDING_FILL_LAYER, (e) => {
+      const ui = useUiStore.getState();
+      const st = useProjectStore.getState();
+      const b = st.project.building;
+      const s = st.project.site;
+      if (ui.drawMode === 'drawing' || ui.placing !== 'none' || !b || !s) return;
+      e.preventDefault(); // 地図を動かさない
+      const zone = s.epsgZone;
+      const start = toPlane([e.lngLat.lng, e.lngLat.lat], zone);
+      const c0 = b.center;
+      const onMove = (ev: maplibregl.MapMouseEvent) => {
+        const p = toPlane([ev.lngLat.lng, ev.lngLat.lat], zone);
+        useProjectStore.getState().updateBuilding({ center: add(c0, sub(p, start)) });
+      };
+      m.on('mousemove', onMove);
+      m.once('mouseup', () => {
+        m.off('mousemove', onMove);
+      });
+    });
+
+    // 出入口を置くモードのクリック
+    m.on('click', (e) => {
+      if (useUiStore.getState().placing !== 'entrance') return;
+      if (placeEntranceAt([e.lngLat.lng, e.lngLat.lat], currentStandards()))
+        setPlacingEntrance(false);
+    });
+
     setMap(m);
+    const entranceMarkers = entranceMarkersRef.current;
     return () => {
       registerSiteDraw(null);
       controllerRef.current?.destroy();
       controllerRef.current = null;
       labelsRef.current?.clear();
+      rotateMarkerRef.current?.remove();
+      for (const mk of entranceMarkers.values()) mk.remove();
+      entranceMarkers.clear();
       m.remove();
     };
   }, []);
@@ -127,7 +225,38 @@ export function MapView() {
     controllerRef.current?.showSite(siteLngLats);
   }, [ready, siteLngLats]);
 
-  // 作図して最初に敷地ができたら、その位置へ地図を寄せる（数値での作図のため）
+  // ストアの除外エリア → 地図
+  const zone = site?.epsgZone ?? null;
+  useEffect(() => {
+    if (!ready) return;
+    const items =
+      zone === null
+        ? []
+        : exclusions.map((x) => ({ id: x.id, ring: ringToLngLat(x.polygon, zone) }));
+    controllerRef.current?.showExclusions(items);
+  }, [ready, exclusions, zone, drawMode]);
+
+  // 出入口を置くあいだは Terra Draw を止める
+  useEffect(() => {
+    if (!ready || !map) return;
+    const ctrl = controllerRef.current;
+    if (placing === 'entrance') {
+      ctrl?.pause();
+      map.getCanvas().style.cursor = 'crosshair';
+    } else {
+      map.getCanvas().style.cursor = '';
+      if (drawMode !== 'drawing') {
+        const sel = useUiStore.getState().selectedExclusionId;
+        if (sel) ctrl?.selectExclusion(sel);
+        else ctrl?.enterEditMode();
+      }
+    }
+    // drawMode は依存に入れない（作図の開始・終了は siteActions が Terra Draw を切り替える）
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, map, placing]);
+
+  // 作図して最初に敷地ができたら、その位置へ地図を寄せる（数値での作図のため）。
+  // 画面の外にあるか、小さすぎて操作しにくいときだけ寄せる
   const prevHadSite = useRef(false);
   useEffect(() => {
     if (!map || !siteLngLats) {
@@ -137,7 +266,15 @@ export function MapView() {
     if (!prevHadSite.current && drawMode === 'editing') {
       const b = new maplibregl.LngLatBounds();
       for (const p of siteLngLats) b.extend(p);
-      if (!map.getBounds().contains(b.getCenter())) map.fitBounds(b, { padding: 80, maxZoom: 19 });
+      const sw = map.project(b.getSouthWest());
+      const ne = map.project(b.getNorthEast());
+      const canvas = map.getCanvas();
+      const tooSmall =
+        Math.abs(ne.x - sw.x) < canvas.clientWidth * FIT_MIN_RATIO &&
+        Math.abs(ne.y - sw.y) < canvas.clientHeight * FIT_MIN_RATIO;
+      if (!map.getBounds().contains(b.getCenter()) || tooSmall) {
+        map.fitBounds(b, { padding: 80, maxZoom: 19 });
+      }
     }
     prevHadSite.current = true;
   }, [map, siteLngLats, drawMode]);
@@ -146,22 +283,166 @@ export function MapView() {
   useEffect(() => {
     const layer = labelsRef.current;
     if (!layer || !ready) return;
-    if (drawMode === 'drawing') {
+    if (drawMode === 'drawing' && drawTarget === 'site') {
       const first = draft[0];
       if (!first) {
         layer.clear();
         return;
       }
-      const zone = nearestZoneByOrigin(first[0], first[1]);
-      layer.update(buildLabels(siteMetrics(ringToPlane(draft, zone), false), zone, false));
+      const z = nearestZoneByOrigin(first[0], first[1]);
+      layer.update(buildLabels(siteMetrics(ringToPlane(draft, z), false), z, false));
       return;
     }
     if (!site) {
       layer.clear();
       return;
     }
-    layer.update(buildLabels(siteMetrics(site.boundary.outer, true), site.epsgZone, true));
-  }, [ready, drawMode, draft, site]);
+    const labels = buildLabels(siteMetrics(site.boundary.outer, true), site.epsgZone, true);
+    if (building) {
+      labels.push({
+        key: 'building',
+        lngLat: toLngLat(building.center, site.epsgZone),
+        text: `建物 ${building.widthM}×${building.depthM} m`,
+        className: 'building',
+      });
+    }
+    layer.update(labels);
+  }, [ready, drawMode, drawTarget, draft, site, building]);
+
+  // 重ね表示（配置可能領域・セットバック・建物・出入口）
+  useEffect(() => {
+    const ov = overlayRef.current;
+    if (!ov || !ready) return;
+    if (!site || !buildable) {
+      ov.update({
+        buildable: [],
+        fragments: [],
+        setback: [],
+        walkway: null,
+        building: null,
+        buildingEntrance: null,
+        entrances: [],
+        showBuildable,
+      });
+      return;
+    }
+    const z = site.epsgZone;
+    const data: OverlayData = {
+      buildable: buildable.islands.map((p) => polygonToLngLat(p, z)),
+      fragments: buildable.fragments.map((p) => polygonToLngLat(p, z)),
+      setback: site.setbackM > 0 ? buildable.inner.map((p) => polygonToLngLat(p, z)) : [],
+      walkway:
+        buildable.walkway && buildable.building
+          ? ringsToLngLat([buildable.walkway, [...buildable.building].reverse()], z)
+          : null,
+      building: buildable.building ? ringsToLngLat([buildable.building], z) : null,
+      buildingEntrance: building ? toLngLat(buildingEntrancePoint(building), z) : null,
+      entrances: entrances.flatMap((e) => {
+        const g = entranceGeometry(site.boundary.outer, e);
+        return g
+          ? [{ id: e.id, line: [toLngLat(g.start, z), toLngLat(g.end, z)], kind: e.kind }]
+          : [];
+      }),
+      showBuildable,
+    };
+    ov.update(data);
+  }, [ready, site, building, entrances, buildable, showBuildable]);
+
+  // 建物の回転のハンドル
+  useEffect(() => {
+    if (!map || !ready) return;
+    if (!site || !building) {
+      rotateMarkerRef.current?.remove();
+      rotateMarkerRef.current = null;
+      return;
+    }
+    const z = site.epsgZone;
+    let mk = rotateMarkerRef.current;
+    if (!mk) {
+      const el = makeHandleEl('rotate-handle', '建物を回転（ドラッグ）', '⟳');
+      el.dataset['testid'] = 'rotate-handle';
+      mk = new maplibregl.Marker({ element: el, draggable: true, anchor: 'center' })
+        .setLngLat(toLngLat(rotateHandlePlane(building), z))
+        .addTo(map);
+      mk.on('dragstart', () => {
+        rotatingRef.current = true;
+      });
+      const onDrag = (target: maplibregl.Marker) => {
+        const st = useProjectStore.getState();
+        const b = st.project.building;
+        const s = st.project.site;
+        if (!b || !s) return;
+        const ll = target.getLngLat();
+        const p = toPlane([ll.lng, ll.lat], s.epsgZone);
+        const d = sub(p, b.center);
+        if (Math.hypot(d.x, d.y) < 1e-6) return;
+        st.updateBuilding({ rotationDeg: roundRotation(rotationFacing(d)) });
+      };
+      mk.on('drag', () => {
+        if (rotateMarkerRef.current) onDrag(rotateMarkerRef.current);
+      });
+      mk.on('dragend', () => {
+        rotatingRef.current = false;
+        const st = useProjectStore.getState();
+        const b = st.project.building;
+        const s = st.project.site;
+        if (b && s) rotateMarkerRef.current?.setLngLat(toLngLat(rotateHandlePlane(b), s.epsgZone));
+      });
+      rotateMarkerRef.current = mk;
+    }
+    if (!rotatingRef.current) mk.setLngLat(toLngLat(rotateHandlePlane(building), z));
+  }, [map, ready, site, building]);
+
+  // 出入口の印（ドラッグで道路の辺に沿って動かす）
+  useEffect(() => {
+    if (!map || !ready) return;
+    const markers = entranceMarkersRef.current;
+    const keep = new Set<string>();
+    if (site) {
+      const z = site.epsgZone;
+      entrances.forEach((e, idx) => {
+        const g = entranceGeometry(site.boundary.outer, e);
+        if (!g) return;
+        keep.add(e.id);
+        let mk = markers.get(e.id);
+        if (!mk) {
+          const el = makeHandleEl('entrance-handle', '出入口を動かす（ドラッグ）');
+          el.dataset['testid'] = 'entrance-handle';
+          const id = e.id;
+          mk = new maplibregl.Marker({ element: el, draggable: true, anchor: 'center' })
+            .setLngLat(toLngLat(g.center, z))
+            .addTo(map);
+          const marker = mk;
+          marker.on('dragstart', () => {
+            draggingEntranceRef.current = id;
+          });
+          marker.on('drag', () => {
+            const ll = marker.getLngLat();
+            moveEntranceTo(id, [ll.lng, ll.lat]);
+          });
+          marker.on('dragend', () => {
+            draggingEntranceRef.current = null;
+            const st = useProjectStore.getState();
+            const s = st.project.site;
+            const cur = st.project.entrances.find((x) => x.id === id);
+            const gg = s && cur ? entranceGeometry(s.boundary.outer, cur) : null;
+            if (s && gg) marker.setLngLat(toLngLat(gg.center, s.epsgZone));
+          });
+          markers.set(e.id, mk);
+        }
+        const el = mk.getElement();
+        el.textContent = String(idx + 1);
+        el.dataset['kind'] = e.kind;
+        if (draggingEntranceRef.current !== e.id) mk.setLngLat(toLngLat(g.center, z));
+      });
+    }
+    for (const [id, mk] of markers) {
+      if (!keep.has(id)) {
+        mk.remove();
+        markers.delete(id);
+      }
+    }
+  }, [map, ready, site, entrances]);
 
   return (
     <div className="map-wrap">
@@ -184,8 +465,14 @@ export function MapView() {
       </div>
       {drawMode === 'drawing' && (
         <div className="map-hint" role="status">
-          クリックで頂点を追加します。最初の頂点をクリックするか Enter キーで閉じます（Esc
+          {drawTarget === 'site' ? '敷地' : '除外エリア'}
+          ：クリックで頂点を追加します。最初の頂点をクリックするか Enter キーで閉じます（Esc
           で中止）。
+        </div>
+      )}
+      {placing === 'entrance' && (
+        <div className="map-hint" role="status">
+          道路に接する辺の近くをクリックして出入口を置きます（いちばん近い道路の辺に吸い付きます）。
         </div>
       )}
     </div>

@@ -10,12 +10,14 @@ import {
   buildingEntrancePoint,
   buildingRing,
   buildingSideMidpoint,
+  defaultBuildingPlacement,
   reprojectBuilding,
   rotationFacing,
 } from '../../src/domain/building';
 import {
   clampEntranceT,
   entranceGeometry,
+  placeOnRoadEdge,
   projectOnSegment,
   snapToEdges,
 } from '../../src/domain/entrance';
@@ -88,6 +90,27 @@ describe('建物の幾何', () => {
     expect(rotationFacing({ x: 1, y: 0 })).toBeCloseTo(270, 9);
   });
 
+  it('新しく置く建物は敷地の重心で、正面をいちばん長い道路の辺の外側に向ける', () => {
+    const ring = rect(0, 0, 30, 50); // 辺 0 = 南（30m）、辺 1 = 東（50m）、辺 3 = 西（50m）
+    const none = defaultBuildingPlacement(ring, []);
+    expectVec(none.center, { x: 15, y: 25 });
+    expect(none.rotationDeg).toBeCloseTo(0, 9);
+    // 南の辺だけ：正面は南（180°）
+    expect(defaultBuildingPlacement(ring, [0]).rotationDeg).toBeCloseTo(180, 9);
+    // 南と東：長い東の辺へ（正面が東 = 270°）
+    expect(defaultBuildingPlacement(ring, [0, 1]).rotationDeg).toBeCloseTo(270, 9);
+    // 北の辺：正面は北（0°）。存在しない辺は無視する
+    expect(defaultBuildingPlacement(ring, [2, 9]).rotationDeg).toBeCloseTo(0, 9);
+    // 斜めの辺：外向きの法線に向ける
+    const tri: Ring = [
+      { x: 0, y: 0 },
+      { x: 40, y: 0 },
+      { x: 0, y: 40 },
+    ];
+    const r = defaultBuildingPlacement(tri, [1]).rotationDeg;
+    expect(r).toBeCloseTo(315, 9); // 正面が北東（外向きの法線 (1,1)/√2）
+  });
+
   it('系を変えて戻すと、中心と回転角が元に戻る', () => {
     const c = toPlane([139.7671, 35.6812], 9);
     const b = bld({ center: c, rotationDeg: 33 });
@@ -146,6 +169,18 @@ describe('出入口の幾何', () => {
 
   it('存在しない辺なら null', () => {
     expect(entranceGeometry(ring, ent(7, 0.5))).toBeNull();
+  });
+
+  it('地図のクリックで置く位置：いちばん近い道路の辺に吸着し、開口を辺に収める', () => {
+    expect(placeOnRoadEdge(ring, [], { x: 15, y: -1 }, 6)).toBeNull();
+    const mid = placeOnRoadEdge(ring, [0], { x: 15, y: -1 }, 6);
+    expect(mid?.edgeIndex).toBe(0);
+    expect(mid?.t).toBeCloseTo(0.5, 12);
+    // 角の外側をクリックしても、開口は辺の内側（中心は始点から 3m）
+    const corner = placeOnRoadEdge(ring, [0], { x: -5, y: -5 }, 6);
+    expect(corner?.t).toBeCloseTo(3 / 30, 12);
+    // 道路の辺が 2 つなら近い方
+    expect(placeOnRoadEdge(ring, [0, 2], { x: 10, y: 45 }, 6)?.edgeIndex).toBe(2);
   });
 });
 

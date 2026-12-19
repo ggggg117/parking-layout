@@ -2,25 +2,36 @@
  * プロジェクトの状態（入力・設定・手動編集）。Undo/Redo の対象（Undo/Redo 自体は M5 で実装）。
  *
  * 座標は平面直角座標（m）で持つ。系番号を変えたときは、すべての座標を変換し直す。
+ * 敷地の頂点が変わったときは、道路の辺と出入口を新しい辺に付け替える（domain/siteEdit.ts）。
  */
 
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import { createEmptyProject, createSite, type Project } from '../domain/project';
-import type { PlaneZone, Ring } from '../domain/types';
+import type { Building, Entrance, Exclusion, PlaneZone, Ring } from '../domain/types';
+import { reprojectBuilding } from '../domain/building';
+import { remapSiteRefs } from '../domain/siteEdit';
 import { reprojectRing } from '../geo/projection';
 import { distance, nearlyEqual, normalize, sub, type Vec2 } from '../geo/vec';
-import { ensureCCW, isSimpleRing } from '../geo/polygon';
+import { ensureCCW, isSimpleRing, signedArea } from '../geo/polygon';
 
 export type ZoneSource = Project['zoneSource'];
 
 /** 敷地の頂点数の下限 */
 export const MIN_SITE_VERTICES = 3;
 
+/** 敷地の編集の結果。removedEntrances は付け替えられずに消えた出入口の数 */
+export type SiteEditResult = { ok: false } | { ok: true; removedEntrances: number };
+
 export interface ProjectState {
   project: Project;
-  /** 敷地を置き換える（作図の完了・数値での作図）。頂点列は反時計回りにそろえる */
+  /**
+   * 新しい敷地にする（作図の完了・数値での作図）。頂点列は反時計回りにそろえる。
+   * 道路の辺と出入口は消す。建物と除外エリアは残す（系が変われば変換する）。
+   */
   setSiteOuter: (outer: Ring, zone: PlaneZone, zoneSource: ZoneSource) => void;
+  /** 敷地の頂点列を編集する（地図上のドラッグ・追加・削除）。自己交差するなら変えない */
+  editSiteOuter: (outer: Ring) => SiteEditResult;
   /** 系番号を変える。座標は変換し直す */
   setZone: (zone: PlaneZone, zoneSource: ZoneSource) => void;
   /** 頂点 i を動かす。自己交差する場合は動かさず false を返す */
@@ -30,105 +41,225 @@ export interface ProjectState {
   /** 辺 i の中点に頂点を追加する */
   insertVertexOnEdge: (i: number) => void;
   /** 頂点 i を削除する（3 頂点未満にはしない） */
-  deleteVertex: (i: number) => boolean;
+  deleteVertex: (i: number) => SiteEditResult;
+  /** 敷地を消す（出入口・建物・除外エリアも消す） */
   clearSite: () => void;
+
+  /** 辺 i を道路に接する辺にする／しない。しないときは、その辺の出入口を消し、消した数を返す */
+  setRoadEdge: (i: number, on: boolean) => number;
+  setSetback: (m: number) => void;
+  setFeeCharged: (fee: boolean) => void;
+
+  setBuilding: (b: Building | null) => void;
+  updateBuilding: (patch: Partial<Building>) => void;
+
+  addEntrance: (e: Entrance) => void;
+  updateEntrance: (id: string, patch: Partial<Omit<Entrance, 'id'>>) => void;
+  removeEntrance: (id: string) => void;
+
+  addExclusion: (x: Exclusion) => void;
+  updateExclusion: (id: string, polygon: Ring) => boolean;
+  removeExclusion: (id: string) => void;
 }
 
 function withVertex(outer: Ring, i: number, v: Vec2): Ring {
   return outer.map((p, j) => (j === i ? { x: v.x, y: v.y } : { x: p.x, y: p.y }));
 }
 
+function copyRing(r: Ring): Ring {
+  return r.map((v) => ({ x: v.x, y: v.y }));
+}
+
 export const useProjectStore = create<ProjectState>()(
-  immer((set, get) => ({
-    project: createEmptyProject(),
-
-    setSiteOuter: (outer, zone, zoneSource) =>
-      set((s) => {
-        const ring = ensureCCW(outer);
-        const prev = s.project.site;
-        if (prev) {
-          prev.boundary = { outer: ring, holes: [] };
-          prev.epsgZone = zone;
-          // 頂点数が変わると辺の index がずれるので、道路に接する辺の指定は消す
-          if (prev.roadEdges.some((e) => e >= ring.length)) prev.roadEdges = [];
-        } else {
-          s.project.site = createSite(ring, zone);
-        }
-        s.project.zoneSource = zoneSource;
-      }),
-
-    setZone: (zone, zoneSource) =>
-      set((s) => {
-        const site = s.project.site;
-        if (site && site.epsgZone !== zone) {
-          const from = site.epsgZone;
-          site.boundary.outer = reprojectRing(site.boundary.outer, from, zone);
-          site.boundary.holes = site.boundary.holes.map((h) => reprojectRing(h, from, zone));
-          site.epsgZone = zone;
-        }
-        s.project.zoneSource = zoneSource;
-      }),
-
-    moveVertex: (i, v) => {
+  immer((set, get) => {
+    /** 敷地の頂点列を next に替え、道路の辺と出入口を付け替える */
+    const replaceOuter = (next: Ring): SiteEditResult => {
       const site = get().project.site;
-      if (!site || i < 0 || i >= site.boundary.outer.length) return false;
-      const next = withVertex(site.boundary.outer, i, v);
-      if (!isSimpleRing(next)) return false;
+      if (!site || next.length < MIN_SITE_VERTICES || !isSimpleRing(next)) return { ok: false };
+      // 編集で向きが変わることはないが、念のため反時計回りにそろえる（そろえた場合は付け替えられない）
+      const ring = signedArea(next) < 0 ? [...next].reverse() : next;
+      const r = remapSiteRefs(site.boundary.outer, ring, site.roadEdges, get().project.entrances);
       set((s) => {
-        if (s.project.site) s.project.site.boundary.outer = ensureCCW(next);
+        const st = s.project.site;
+        if (!st) return;
+        st.boundary.outer = copyRing(ring);
+        st.roadEdges = r.roadEdges;
+        s.project.entrances = r.entrances;
       });
-      return true;
-    },
+      return { ok: true, removedEntrances: r.removed.length };
+    };
 
-    setEdgeLength: (i, lengthM) => {
-      const site = get().project.site;
-      if (!site || !(lengthM > 0)) return false;
-      const outer = site.boundary.outer;
-      const n = outer.length;
-      const a = outer[i];
-      const j = (i + 1) % n;
-      const b = outer[j];
-      if (!a || !b) return false;
-      const cur = distance(a, b);
-      if (nearlyEqual(cur, lengthM, 1e-9)) return true;
-      const dir = normalize(sub(b, a));
-      const moved = { x: a.x + dir.x * lengthM, y: a.y + dir.y * lengthM };
-      return get().moveVertex(j, moved);
-    },
+    return {
+      project: createEmptyProject(),
 
-    insertVertexOnEdge: (i) =>
-      set((s) => {
-        const site = s.project.site;
+      setSiteOuter: (outer, zone, zoneSource) =>
+        set((s) => {
+          const ring = ensureCCW(outer);
+          const prev = s.project.site;
+          if (prev) {
+            const from = prev.epsgZone;
+            if (from !== zone) {
+              // 建物と除外エリアを新しい系の座標にする
+              if (s.project.building)
+                s.project.building = reprojectBuilding(s.project.building, from, zone);
+              for (const x of s.project.exclusions)
+                x.polygon = reprojectRing(x.polygon, from, zone);
+            }
+            prev.boundary = { outer: ring, holes: [] };
+            prev.epsgZone = zone;
+            prev.roadEdges = [];
+          } else {
+            s.project.site = createSite(ring, zone);
+          }
+          s.project.entrances = [];
+          s.project.zoneSource = zoneSource;
+        }),
+
+      editSiteOuter: (outer) => replaceOuter(outer),
+
+      setZone: (zone, zoneSource) =>
+        set((s) => {
+          const site = s.project.site;
+          if (site && site.epsgZone !== zone) {
+            const from = site.epsgZone;
+            site.boundary.outer = reprojectRing(site.boundary.outer, from, zone);
+            site.boundary.holes = site.boundary.holes.map((h) => reprojectRing(h, from, zone));
+            site.epsgZone = zone;
+            const p = s.project;
+            if (p.building) p.building = reprojectBuilding(p.building, from, zone);
+            for (const x of p.exclusions) x.polygon = reprojectRing(x.polygon, from, zone);
+            for (const st of p.edits.lockedStalls)
+              st.polygon = reprojectRing(st.polygon, from, zone);
+            p.edits.deletedFootprints = p.edits.deletedFootprints.map((r) =>
+              reprojectRing(r, from, zone),
+            );
+          }
+          s.project.zoneSource = zoneSource;
+        }),
+
+      moveVertex: (i, v) => {
+        const site = get().project.site;
+        if (!site || i < 0 || i >= site.boundary.outer.length) return false;
+        return replaceOuter(withVertex(site.boundary.outer, i, v)).ok;
+      },
+
+      setEdgeLength: (i, lengthM) => {
+        const site = get().project.site;
+        if (!site || !(lengthM > 0)) return false;
+        const outer = site.boundary.outer;
+        const n = outer.length;
+        const a = outer[i];
+        const j = (i + 1) % n;
+        const b = outer[j];
+        if (!a || !b) return false;
+        const cur = distance(a, b);
+        if (nearlyEqual(cur, lengthM, 1e-9)) return true;
+        const dir = normalize(sub(b, a));
+        const moved = { x: a.x + dir.x * lengthM, y: a.y + dir.y * lengthM };
+        return get().moveVertex(j, moved);
+      },
+
+      insertVertexOnEdge: (i) => {
+        const site = get().project.site;
         if (!site) return;
         const outer = site.boundary.outer;
         const a = outer[i];
         const b = outer[(i + 1) % outer.length];
         if (!a || !b) return;
-        outer.splice(i + 1, 0, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-        // 辺 i が 2 本に分かれるので、それより後ろの道路辺の index を 1 つずらす
-        site.roadEdges = site.roadEdges.flatMap((e) =>
-          e < i ? [e] : e === i ? [i, i + 1] : [e + 1],
-        );
-      }),
+        const next = copyRing(outer);
+        next.splice(i + 1, 0, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+        replaceOuter(next);
+      },
 
-    deleteVertex: (i) => {
-      const site = get().project.site;
-      if (!site || site.boundary.outer.length <= MIN_SITE_VERTICES) return false;
-      const next = site.boundary.outer.filter((_, j) => j !== i);
-      if (!isSimpleRing(next)) return false;
-      set((s) => {
-        const st = s.project.site;
-        if (!st) return;
-        st.boundary.outer = ensureCCW(next);
-        st.roadEdges = [];
-      });
-      return true;
-    },
+      deleteVertex: (i) => {
+        const site = get().project.site;
+        if (!site || site.boundary.outer.length <= MIN_SITE_VERTICES) return { ok: false };
+        return replaceOuter(site.boundary.outer.filter((_, j) => j !== i));
+      },
 
-    clearSite: () =>
-      set((s) => {
-        s.project.site = null;
-        s.project.zoneSource = 'provisional';
-      }),
-  })),
+      clearSite: () =>
+        set((s) => {
+          s.project.site = null;
+          s.project.zoneSource = 'provisional';
+          s.project.entrances = [];
+          s.project.building = null;
+          s.project.exclusions = [];
+        }),
+
+      setRoadEdge: (i, on) => {
+        const p = get().project;
+        const site = p.site;
+        if (!site || i < 0 || i >= site.boundary.outer.length) return 0;
+        const removed = on ? 0 : p.entrances.filter((e) => e.edgeIndex === i).length;
+        set((s) => {
+          const st = s.project.site;
+          if (!st) return;
+          const edges = new Set(st.roadEdges);
+          if (on) edges.add(i);
+          else edges.delete(i);
+          st.roadEdges = [...edges].sort((a, b) => a - b);
+          if (!on) s.project.entrances = s.project.entrances.filter((e) => e.edgeIndex !== i);
+        });
+        return removed;
+      },
+
+      setSetback: (m) =>
+        set((s) => {
+          if (s.project.site && m >= 0) s.project.site.setbackM = m;
+        }),
+
+      setFeeCharged: (fee) =>
+        set((s) => {
+          s.project.feeCharged = fee;
+        }),
+
+      setBuilding: (b) =>
+        set((s) => {
+          s.project.building = b ? { ...b, center: { ...b.center } } : null;
+        }),
+
+      updateBuilding: (patch) =>
+        set((s) => {
+          const b = s.project.building;
+          if (!b) return;
+          Object.assign(b, patch);
+          if (patch.center) b.center = { ...patch.center };
+        }),
+
+      addEntrance: (e) =>
+        set((s) => {
+          s.project.entrances.push({ ...e });
+        }),
+
+      updateEntrance: (id, patch) =>
+        set((s) => {
+          const e = s.project.entrances.find((x) => x.id === id);
+          if (e) Object.assign(e, patch);
+        }),
+
+      removeEntrance: (id) =>
+        set((s) => {
+          s.project.entrances = s.project.entrances.filter((e) => e.id !== id);
+        }),
+
+      addExclusion: (x) =>
+        set((s) => {
+          s.project.exclusions.push({ id: x.id, polygon: copyRing(ensureCCW(x.polygon)) });
+        }),
+
+      updateExclusion: (id, polygon) => {
+        if (polygon.length < 3 || !isSimpleRing(polygon)) return false;
+        set((s) => {
+          const x = s.project.exclusions.find((e) => e.id === id);
+          if (x) x.polygon = copyRing(ensureCCW(polygon));
+        });
+        return true;
+      },
+
+      removeExclusion: (id) =>
+        set((s) => {
+          s.project.exclusions = s.project.exclusions.filter((x) => x.id !== id);
+        }),
+    };
+  }),
 );

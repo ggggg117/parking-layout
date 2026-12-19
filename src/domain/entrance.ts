@@ -108,3 +108,20 @@ export function snapToEdges(
   }
   return best;
 }
+
+/**
+ * 点 p にいちばん近い道路の辺に出入口を置く位置（仕様 §8：出入口は道路の辺にだけスナップする）。
+ * 開口が辺からはみ出さないように t を収める。道路の辺がなければ null。
+ */
+export function placeOnRoadEdge(
+  ring: Ring,
+  roadEdges: readonly number[],
+  p: Vec2,
+  widthM: number,
+): { edgeIndex: number; t: number } | null {
+  const s = snapToEdges(ring, roadEdges, p);
+  if (!s) return null;
+  const ends = edgeEnds(ring, s.edgeIndex);
+  if (!ends) return null;
+  return { edgeIndex: s.edgeIndex, t: clampEntranceT(distance(ends[0], ends[1]), widthM, s.t) };
+}
