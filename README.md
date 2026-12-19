@@ -1,3 +1,41 @@
 # parking-layout
 
 店舗用地の駐車場レイアウトを自動で設計する Web アプリ（開発中）。
+
+- 公開版：https://ggggg117.github.io/parking-layout/ （main を GitHub Actions でビルドして GitHub Pages に公開）
+- 進み具合：M1（地図・敷地の作図・座標変換）まで
+
+本ツールの結果は参考値です。最終確認は設計者が行ってください。
+
+## 開発
+
+Node.js 22.12 以上が必要です。
+
+```bash
+npm ci
+npm run dev                # http://localhost:5173
+
+npm test                   # 単体テスト（Vitest）
+npx playwright install chromium   # 初回だけ
+npm run test:e2e           # E2E（開発サーバーに対して）
+npm run test:e2e:preview   # E2E（ビルド結果に対して）
+
+npm run typecheck
+npm run lint
+npm run format:check
+```
+
+ブランチはマイルストーンごとに切り、終わったら main へプルリクエストを作ります。
+プルリクエストでは `.github/workflows/ci.yml` が型検査・lint・書式・単体テスト・ビルド・E2E を実行します。
+
+## 文書
+
+| ファイル                   | 内容                                                 |
+| -------------------------- | ---------------------------------------------------- |
+| `docs/M0_design_review.md` | 設計書                                               |
+| `docs/DECISIONS.md`        | 決定事項の記録（設計書と食い違う場合はこちらを優先） |
+| `docs/M1_report.md`        | M1 の完了報告                                        |
+
+## 出典
+
+背景地図は地理院タイル（国土地理院）、系番号の判定には国土地理院の逆ジオコーダを使っています。
