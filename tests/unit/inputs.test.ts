@@ -1,0 +1,289 @@
+/**
+ * 建物・出入口の幾何、敷地の頂点の変更に伴う付け替え、入力の確認のテスト。
+ */
+
+import { describe, expect, it } from 'vitest';
+import { resolveStandards } from '../../src/config/standards';
+import { createEmptyProject, createSite, type Project } from '../../src/domain/project';
+import type { Building, Entrance, Ring } from '../../src/domain/types';
+import {
+  buildingEntrancePoint,
+  buildingRing,
+  buildingSideMidpoint,
+  reprojectBuilding,
+  rotationFacing,
+} from '../../src/domain/building';
+import {
+  clampEntranceT,
+  entranceGeometry,
+  projectOnSegment,
+  snapToEdges,
+} from '../../src/domain/entrance';
+import { edgeSources, remapSiteRefs, vertexCorrespondence } from '../../src/domain/siteEdit';
+import { computeBuildable } from '../../src/layout/buildable';
+import { checkInputs } from '../../src/layout/inputChecks';
+import { signedArea } from '../../src/geo/polygon';
+import { toPlane } from '../../src/geo/projection';
+import { distance, type Vec2 } from '../../src/geo/vec';
+
+const std = resolveStandards();
+
+function rect(x: number, y: number, w: number, h: number): Ring {
+  return [
+    { x, y },
+    { x: x + w, y },
+    { x: x + w, y: y + h },
+    { x, y: y + h },
+  ];
+}
+
+function bld(patch: Partial<Building> = {}): Building {
+  return {
+    center: { x: 0, y: 0 },
+    widthM: 13,
+    depthM: 18,
+    rotationDeg: 0,
+    entranceSide: 'front',
+    walkwayM: 1.5,
+    ...patch,
+  };
+}
+
+function ent(edgeIndex: number, t: number, patch: Partial<Entrance> = {}): Entrance {
+  return { id: `e${edgeIndex}-${t}`, edgeIndex, t, widthM: 6, kind: 'both', ...patch };
+}
+
+function expectVec(a: Vec2 | undefined, b: Vec2, eps = 1e-9): void {
+  expect(a).toBeDefined();
+  expect(distance(a as Vec2, b)).toBeLessThan(eps);
+}
+
+describe('建物の幾何', () => {
+  it('外形は反時計回りで、頂点 0 は背面の左端', () => {
+    const r = buildingRing(bld());
+    expect(signedArea(r)).toBeCloseTo(13 * 18, 9);
+    expectVec(r[0], { x: -6.5, y: -9 });
+    expectVec(r[2], { x: 6.5, y: 9 });
+  });
+
+  it('正面は +y、右は +x（回転 0°）。入口は正面の辺の中点', () => {
+    const b = bld({ center: { x: 10, y: 20 } });
+    expectVec(buildingSideMidpoint(b, 'front'), { x: 10, y: 29 });
+    expectVec(buildingSideMidpoint(b, 'back'), { x: 10, y: 11 });
+    expectVec(buildingSideMidpoint(b, 'right'), { x: 16.5, y: 20 });
+    expectVec(buildingSideMidpoint(b, 'left'), { x: 3.5, y: 20 });
+    expectVec(buildingEntrancePoint(b), { x: 10, y: 29 });
+  });
+
+  it('90° 回転すると、正面は西（−x）を向く', () => {
+    const b = bld({ rotationDeg: 90 });
+    expectVec(buildingEntrancePoint(b), { x: -9, y: 0 }, 1e-9);
+    expectVec(buildingEntrancePoint({ ...b, entranceSide: 'right' }), { x: 0, y: 6.5 }, 1e-9);
+  });
+
+  it('正面を指定の向きに向ける回転角', () => {
+    expect(rotationFacing({ x: 0, y: 1 })).toBeCloseTo(0, 9);
+    expect(rotationFacing({ x: -1, y: 0 })).toBeCloseTo(90, 9);
+    expect(rotationFacing({ x: 0, y: -1 })).toBeCloseTo(180, 9);
+    expect(rotationFacing({ x: 1, y: 0 })).toBeCloseTo(270, 9);
+  });
+
+  it('系を変えて戻すと、中心と回転角が元に戻る', () => {
+    const c = toPlane([139.7671, 35.6812], 9);
+    const b = bld({ center: c, rotationDeg: 33 });
+    const there = reprojectBuilding(b, 9, 8);
+    // 系が違えば座標と（子午線収差の分だけ）回転角が変わる
+    expect(distance(there.center, c)).toBeGreaterThan(1000);
+    expect(Math.abs(there.rotationDeg - 33)).toBeGreaterThan(0.1);
+    const back = reprojectBuilding(there, 8, 9);
+    expect(distance(back.center, c)).toBeLessThan(0.001);
+    expect(back.rotationDeg).toBeCloseTo(33, 6);
+    expect(back.widthM).toBe(13);
+  });
+});
+
+describe('出入口の幾何', () => {
+  const ring = rect(0, 0, 30, 50);
+
+  it('辺への射影', () => {
+    const r = projectOnSegment({ x: 10, y: -3 }, { x: 0, y: 0 }, { x: 30, y: 0 });
+    expect(r.t).toBeCloseTo(1 / 3, 12);
+    expect(r.distanceM).toBeCloseTo(3, 12);
+  });
+
+  it('道路の辺だけに吸着する', () => {
+    // 点は辺 3（左）に近いが、道路は辺 0（下）だけ
+    const s = snapToEdges(ring, [0], { x: 1, y: 20 });
+    expect(s?.edgeIndex).toBe(0);
+    expect(s?.t).toBeCloseTo(1 / 30, 12);
+    expect(snapToEdges(ring, [], { x: 1, y: 20 })).toBeNull();
+    expect(snapToEdges(ring, [0, 3], { x: 1, y: 20 })?.edgeIndex).toBe(3);
+  });
+
+  it('開口が辺からはみ出さないように中心を収める', () => {
+    expect(clampEntranceT(30, 6, 0)).toBeCloseTo(3 / 30, 12);
+    expect(clampEntranceT(30, 6, 1)).toBeCloseTo(27 / 30, 12);
+    expect(clampEntranceT(30, 6, 0.5)).toBe(0.5);
+    expect(clampEntranceT(4, 6, 0.2)).toBe(0.5);
+  });
+
+  it('開口の両端と、角までの距離', () => {
+    const g = entranceGeometry(ring, ent(0, 0.5));
+    expect(g?.widthM).toBe(6);
+    expectVec(g?.start, { x: 12, y: 0 });
+    expectVec(g?.end, { x: 18, y: 0 });
+    expect(g?.distToStartCornerM).toBeCloseTo(12, 12);
+    expect(g?.distToEndCornerM).toBeCloseTo(12, 12);
+    expect(g?.narrowed).toBe(false);
+  });
+
+  it('辺が出入口より短ければ、辺の長さまで狭める', () => {
+    const g = entranceGeometry(rect(0, 0, 4, 50), ent(0, 0.3));
+    expect(g?.widthM).toBe(4);
+    expect(g?.narrowed).toBe(true);
+    expect(g?.t).toBe(0.5);
+  });
+
+  it('存在しない辺なら null', () => {
+    expect(entranceGeometry(ring, ent(7, 0.5))).toBeNull();
+  });
+});
+
+describe('頂点の変更に伴う、道路の辺と出入口の付け替え', () => {
+  const ring = rect(0, 0, 30, 50);
+
+  it('頂点を動かしただけなら、辺の番号は変わらない', () => {
+    const moved = ring.map((v, i) => (i === 2 ? { x: 35, y: 55 } : v));
+    expect(edgeSources(ring, moved)).toEqual([[0], [1], [2], [3]]);
+  });
+
+  it('辺 0 の途中に頂点を追加すると、辺 0 は 2 本に分かれる', () => {
+    const inserted: Ring = [ring[0] as Vec2, { x: 15, y: 0 }, ...ring.slice(1)];
+    expect(vertexCorrespondence(ring, inserted)).toEqual([0, -1, 1, 2, 3]);
+    expect(edgeSources(ring, inserted)).toEqual([[0], [0], [1], [2], [3]]);
+    const r = remapSiteRefs(ring, inserted, [0, 2], [ent(0, 0.25), ent(0, 0.75), ent(2, 0.5)]);
+    expect(r.roadEdges).toEqual([0, 1, 3]);
+    expect(r.entrances.map((e) => [e.edgeIndex, e.t])).toEqual([
+      [0, 0.5],
+      [1, 0.5],
+      [3, 0.5],
+    ]);
+    expect(r.removed).toHaveLength(0);
+  });
+
+  it('最後の辺（頂点 3 → 0）の途中に頂点を追加する（末尾に追加される）', () => {
+    const inserted: Ring = [...ring, { x: 0, y: 25 }];
+    expect(edgeSources(ring, inserted)).toEqual([[0], [1], [2], [3], [3]]);
+    const r = remapSiteRefs(ring, inserted, [3], [ent(3, 0.2)]);
+    expect(r.roadEdges).toEqual([3, 4]);
+    // 辺 3 の t=0.2 は (0, 40)。新しい辺 3 は (0,50)→(0,25) なので t=0.4
+    expect(r.entrances[0]?.edgeIndex).toBe(3);
+    expect(r.entrances[0]?.t).toBeCloseTo(0.4, 12);
+  });
+
+  it('頂点を削除すると、隣り合う 2 辺が 1 辺になる', () => {
+    const five: Ring = [ring[0] as Vec2, { x: 15, y: 0 }, ...ring.slice(1)];
+    const r = remapSiteRefs(five, ring, [1], [ent(1, 0.5)]);
+    // 辺 0 と辺 1 が統合されて辺 0 になる
+    expect(r.roadEdges).toEqual([0]);
+    expect(r.entrances[0]?.edgeIndex).toBe(0);
+    expect(r.entrances[0]?.t).toBeCloseTo(0.75, 12);
+  });
+
+  it('頂点 0 を削除する', () => {
+    const five: Ring = [{ x: 15, y: -1 }, ...ring];
+    const r = remapSiteRefs(five, ring, [4, 0], [ent(0, 0.5)]);
+    expect(edgeSources(five, ring)).toEqual([[1], [2], [3], [4, 0]]);
+    expect(r.roadEdges).toEqual([3]);
+    expect(r.entrances[0]?.edgeIndex).toBe(3);
+  });
+
+  it('頂点を動かしても、出入口は地上の位置を保つ（辺の上に射影し直す）', () => {
+    // 辺 0 を 30m → 40m に伸ばす（頂点 1 を右へ）
+    const longer = ring.map((v, i) => (i === 1 ? { x: 40, y: 0 } : v));
+    const r = remapSiteRefs(ring, longer, [0], [ent(0, 0.5)]);
+    expect(r.entrances[0]?.t).toBeCloseTo(15 / 40, 12);
+  });
+
+  it('対応が取れない変化（描き直し）では、すべて消す', () => {
+    const redrawn = rect(100, 100, 10, 10).concat([
+      { x: 105, y: 115 },
+      { x: 102, y: 112 },
+    ]);
+    const r = remapSiteRefs(ring, redrawn, [0], [ent(0, 0.5)]);
+    expect(r.roadEdges).toEqual([]);
+    expect(r.entrances).toEqual([]);
+    expect(r.removed).toHaveLength(1);
+  });
+});
+
+describe('入力の確認（警告）', () => {
+  function project(patch: Partial<Project>): Project {
+    return { ...createEmptyProject(), site: createSite(rect(0, 0, 30, 50), 9), ...patch };
+  }
+  const codes = (p: Project): string[] => {
+    const b = p.site
+      ? computeBuildable({ site: p.site, building: p.building, exclusions: p.exclusions }, std)
+      : null;
+    return checkInputs(p, std, b).map((w) => w.code);
+  };
+
+  it('道路の辺がない', () => {
+    expect(codes(project({}))).toContain('NO_ROAD_EDGE');
+  });
+
+  it('道路の辺はあるが出入口がない', () => {
+    const p = project({});
+    p.site = { ...(p.site as NonNullable<Project['site']>), roadEdges: [0] };
+    expect(codes(p)).toContain('NO_ENTRANCE');
+  });
+
+  it('角から 5m 未満の出入口を警告する（開口の端から測る）', () => {
+    const p = project({});
+    p.site = { ...(p.site as NonNullable<Project['site']>), roadEdges: [0] };
+    // 中心 7.9m、幅 6m → 端は 4.9m
+    p.entrances = [ent(0, 7.9 / 30)];
+    expect(codes(p)).toContain('ENTRANCE_NEAR_CORNER');
+    // 中心 8.1m → 端は 5.1m
+    p.entrances = [ent(0, 8.1 / 30)];
+    expect(codes(p)).not.toContain('ENTRANCE_NEAR_CORNER');
+    // 終点側の角：中心 22.1m → 端は 25.1m、角まで 4.9m
+    p.entrances = [ent(0, 22.1 / 30)];
+    expect(codes(p)).toContain('ENTRANCE_NEAR_CORNER');
+  });
+
+  it('角からの距離の基準は設定で変えられる', () => {
+    const p = project({});
+    p.site = { ...(p.site as NonNullable<Project['site']>), roadEdges: [0] };
+    p.entrances = [ent(0, 7.9 / 30)];
+    const b = computeBuildable({ site: p.site, building: null, exclusions: [] }, std);
+    const loose = resolveStandards({ entranceMinDistFromCornerM: 4 });
+    expect(checkInputs(p, loose, b).map((w) => w.code)).not.toContain('ENTRANCE_NEAR_CORNER');
+  });
+
+  it('辺より広い出入口は狭めて警告する', () => {
+    const p = project({});
+    p.site = { ...createSite(rect(0, 0, 4, 50), 9), roadEdges: [0] };
+    p.entrances = [ent(0, 0.5)];
+    expect(codes(p)).toContain('ENTRANCE_NARROWED');
+  });
+
+  it('建物が敷地からはみ出している', () => {
+    expect(codes(project({ building: bld({ center: { x: 15, y: 25 } }) }))).not.toContain(
+      'BUILDING_OUTSIDE_SITE',
+    );
+    expect(codes(project({ building: bld({ center: { x: 28, y: 25 } }) }))).toContain(
+      'BUILDING_OUTSIDE_SITE',
+    );
+  });
+
+  it('配置可能領域がない', () => {
+    const p = project({});
+    p.site = { ...(p.site as NonNullable<Project['site']>), setbackM: 20 };
+    expect(codes(p)).toContain('BUILDABLE_EMPTY');
+  });
+
+  it('敷地がなければ何も出さない', () => {
+    expect(checkInputs(createEmptyProject(), std, null)).toEqual([]);
+  });
+});

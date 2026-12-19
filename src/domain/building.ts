@@ -1,0 +1,98 @@
+/**
+ * 建物の幾何（純粋関数）。
+ *
+ * 建物の向きの定義（設計書 T7）：
+ *   - widthM はローカル x 方向、depthM はローカル y 方向の長さ
+ *   - rotationDeg は東から反時計回り（ローカル x 軸の向き）
+ *   - front = ローカル +y 側、back = −y、right = +x、left = −x
+ *     （建物の内側から正面を見たときの左右）
+ *   - 建物の入口は entranceSide の辺の中点
+ */
+
+import type { Building, BuildingSide, PlaneZone, Ring } from './types';
+import { reprojectRing } from '../geo/projection';
+import { ringCentroid } from '../geo/polygon';
+import { add, degToRad, normalizeDeg360, radToDeg, scale, sub, type Vec2 } from '../geo/vec';
+
+/** ローカル x 軸・y 軸の向き（単位ベクトル） */
+export function buildingAxes(b: Pick<Building, 'rotationDeg'>): { ux: Vec2; uy: Vec2 } {
+  const r = degToRad(b.rotationDeg);
+  const c = Math.cos(r);
+  const s = Math.sin(r);
+  return { ux: { x: c, y: s }, uy: { x: -s, y: c } };
+}
+
+/** ローカル座標 (lx, ly) の点を平面直角座標にする */
+function localToWorld(b: Building, lx: number, ly: number): Vec2 {
+  const { ux, uy } = buildingAxes(b);
+  return add(b.center, add(scale(ux, lx), scale(uy, ly)));
+}
+
+/**
+ * 建物の外形（反時計回り）。頂点 0 は背面の左端（ローカル (−w/2, −d/2)）で、
+ * 辺 0 が背面、辺 1 が右、辺 2 が正面、辺 3 が左。
+ */
+export function buildingRing(b: Building): Ring {
+  const hw = b.widthM / 2;
+  const hd = b.depthM / 2;
+  return [
+    localToWorld(b, -hw, -hd),
+    localToWorld(b, hw, -hd),
+    localToWorld(b, hw, hd),
+    localToWorld(b, -hw, hd),
+  ];
+}
+
+/** 側面の外向きの法線（単位ベクトル） */
+export function buildingSideNormal(b: Building, side: BuildingSide): Vec2 {
+  const { ux, uy } = buildingAxes(b);
+  switch (side) {
+    case 'front':
+      return uy;
+    case 'back':
+      return scale(uy, -1);
+    case 'right':
+      return ux;
+    case 'left':
+      return scale(ux, -1);
+  }
+}
+
+/** 側面の中点 */
+export function buildingSideMidpoint(b: Building, side: BuildingSide): Vec2 {
+  const half = side === 'front' || side === 'back' ? b.depthM / 2 : b.widthM / 2;
+  return add(b.center, scale(buildingSideNormal(b, side), half));
+}
+
+/** 建物の入口（entranceSide の辺の中点） */
+export function buildingEntrancePoint(b: Building): Vec2 {
+  return buildingSideMidpoint(b, b.entranceSide);
+}
+
+/** 正面（ローカル +y）が向き dir を向くときの rotationDeg（0〜360） */
+export function rotationFacing(dir: Vec2): number {
+  return normalizeDeg360(radToDeg(Math.atan2(dir.y, dir.x)) - 90);
+}
+
+/** 建物の面積 [m²] */
+export function buildingAreaM2(b: Building): number {
+  return b.widthM * b.depthM;
+}
+
+/**
+ * 系番号を変えたとき、建物を地上の同じ位置・向きに保つ。
+ * 4 隅を変換し、重心を新しい中心に、背面の辺（頂点 0 → 1）の向きを新しい回転角にする。
+ * 幅と奥行きは設計の値なので変えない（系による縮尺の違いは 0.1% 未満）。
+ */
+export function reprojectBuilding(b: Building, from: PlaneZone, to: PlaneZone): Building {
+  if (from === to) return { ...b, center: { ...b.center } };
+  const ring = reprojectRing(buildingRing(b), from, to);
+  const p0 = ring[0] as Vec2;
+  const p1 = ring[1] as Vec2;
+  const d = sub(p1, p0);
+  return {
+    ...b,
+    center: ringCentroid(ring),
+    rotationDeg: normalizeDeg360(radToDeg(Math.atan2(d.y, d.x))),
+  };
+}

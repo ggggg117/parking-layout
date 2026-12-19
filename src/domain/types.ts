@@ -113,7 +113,13 @@ export type WarningCode =
   | 'LOCKED_STALL_ORPHAN'
   | 'ONE_WAY_UNSOLVABLE'
   | 'ZONE_AUTO_FALLBACK'
-  | 'PDF_SCALE_NOT_FIT';
+  | 'PDF_SCALE_NOT_FIT'
+  // M2 で追加（入力の確認）
+  | 'NO_ROAD_EDGE'
+  | 'NO_ENTRANCE'
+  | 'BUILDING_OUTSIDE_SITE'
+  | 'BUILDABLE_EMPTY'
+  | 'FRAGMENTS_DROPPED';
 
 export interface Warning {
   code: WarningCode;
