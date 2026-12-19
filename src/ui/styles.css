@@ -92,6 +92,11 @@ body,
   pointer-events: none;
 }
 
+/* ラベルの外側の要素（MapLibre のマーカー）。頂点のドラッグを邪魔しない */
+.map-label-anchor {
+  pointer-events: none;
+}
+
 .map-label {
   pointer-events: none;
   white-space: nowrap;

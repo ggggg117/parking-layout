@@ -63,8 +63,22 @@ function sameRing(a: LngLat[], b: LngLat[]): boolean {
   });
 }
 
+/**
+ * Terra Draw に渡す座標の小数桁。これより細かい座標は検証で拒否される（例外になる）。
+ * 1e-10 度は約 0.01mm なので、計算（平面直角座標）の精度には影響しない。
+ */
+const COORDINATE_PRECISION = 10;
+const PRECISION_FACTOR = 10 ** COORDINATE_PRECISION;
+
+function roundCoord(v: number): number {
+  return Math.round(v * PRECISION_FACTOR) / PRECISION_FACTOR;
+}
+
 function polygonFeature(id: FeatureId, ring: LngLat[]): GeoJSONStoreFeatures {
-  const closed = [...ring, ring[0] as LngLat].map(([lng, lat]) => [lng, lat]);
+  const closed = [...ring, ring[0] as LngLat].map(([lng, lat]) => [
+    roundCoord(lng),
+    roundCoord(lat),
+  ]);
   return {
     id,
     type: 'Feature',
@@ -82,7 +96,10 @@ export class SiteDrawController {
     map: MapLibreMap,
     private readonly cb: SiteDrawCallbacks,
   ) {
-    const adapter = new TerraDrawMapLibreGLAdapter({ map, coordinatePrecision: 10 });
+    const adapter = new TerraDrawMapLibreGLAdapter({
+      map,
+      coordinatePrecision: COORDINATE_PRECISION,
+    });
     const styles = {
       fillColor: SITE_COLOR,
       fillOpacity: 0.12,

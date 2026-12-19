@@ -15,6 +15,10 @@ export interface MapLabel {
 }
 
 export class LabelLayer {
+  /**
+   * el はラベルの文字を入れる内側の要素。外側（マーカーの要素）の class は
+   * MapLibre が位置合わせに使う（maplibregl-marker）ので触らない。
+   */
   private readonly markers = new Map<string, { marker: maplibregl.Marker; el: HTMLDivElement }>();
 
   constructor(private readonly map: MapLibreMap) {}
@@ -25,8 +29,11 @@ export class LabelLayer {
       keep.add(l.key);
       let m = this.markers.get(l.key);
       if (!m) {
+        const outer = document.createElement('div');
+        outer.className = 'map-label-anchor';
         const el = document.createElement('div');
-        const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+        outer.appendChild(el);
+        const marker = new maplibregl.Marker({ element: outer, anchor: 'center' })
           .setLngLat(l.lngLat)
           .addTo(this.map);
         m = { marker, el };
