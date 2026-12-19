@@ -1,0 +1,153 @@
+/**
+ * 敷地の計測（siteMetrics）と、ストアでの敷地の編集のテスト。
+ */
+
+import { beforeEach, describe, expect, it } from 'vitest';
+import { cleanRing, ringFromLegs, siteMetrics } from '../../src/geo/siteMetrics';
+import { signedArea } from '../../src/geo/polygon';
+import { distance, type Vec2 } from '../../src/geo/vec';
+import { useProjectStore } from '../../src/store/projectStore';
+import { createEmptyProject } from '../../src/domain/project';
+import type { Ring } from '../../src/domain/types';
+
+const ORIGIN: Vec2 = { x: -12_000, y: -35_000 }; // IX 系の東京付近
+
+function rect(w: number, h: number, o: Vec2 = ORIGIN): Ring {
+  return [
+    { x: o.x, y: o.y },
+    { x: o.x + w, y: o.y },
+    { x: o.x + w, y: o.y + h },
+    { x: o.x, y: o.y + h },
+  ];
+}
+
+describe('siteMetrics', () => {
+  it('閉じた長方形：辺の長さ・方位角・内角・面積・周長', () => {
+    const m = siteMetrics(rect(30, 50));
+    expect(m.edges.map((e) => e.lengthM)).toEqual([30, 50, 30, 50]);
+    expect(m.edges.map((e) => Math.round(e.bearingDeg))).toEqual([90, 0, 270, 180]);
+    expect(m.interiorAnglesDeg.map((a) => Math.round(a))).toEqual([90, 90, 90, 90]);
+    expect(m.areaM2).toBeCloseTo(1500, 6);
+    expect(m.perimeterM).toBeCloseTo(160, 9);
+    expect(m.isSimple).toBe(true);
+  });
+
+  it('作図中（開いた折れ線）は最後の辺を含めない', () => {
+    const m = siteMetrics(rect(30, 50), false);
+    expect(m.edges).toHaveLength(3);
+    expect(m.perimeterM).toBeCloseTo(110, 9);
+  });
+
+  it('頂点が 2 つ以下なら面積は 0', () => {
+    const m = siteMetrics(rect(30, 50).slice(0, 2), false);
+    expect(m.areaM2).toBe(0);
+    expect(m.edges).toHaveLength(1);
+  });
+
+  it('重複頂点と閉じ頂点を取り除く', () => {
+    const r = rect(10, 10);
+    const dirty: Ring = [
+      r[0] as Vec2,
+      r[0] as Vec2,
+      r[1] as Vec2,
+      r[2] as Vec2,
+      r[3] as Vec2,
+      r[0] as Vec2,
+    ];
+    expect(cleanRing(dirty)).toHaveLength(4);
+  });
+});
+
+describe('数値での作図（長さ・方位角の列）', () => {
+  it('30m 東 → 50m 北 → 30m 西 で、自動で閉じた 30 × 50 の長方形になる', () => {
+    const ring = ringFromLegs(ORIGIN, [
+      { lengthM: 30, bearingDeg: 90 },
+      { lengthM: 50, bearingDeg: 0 },
+      { lengthM: 30, bearingDeg: 270 },
+    ]);
+    expect(ring).toHaveLength(4);
+    expect(signedArea(ring)).toBeCloseTo(1500, 6);
+    expect(distance(ring[3] as Vec2, { x: ORIGIN.x, y: ORIGIN.y + 50 })).toBeLessThan(1e-9);
+  });
+
+  it('最後の頂点が最初の頂点に戻る場合は、閉じ頂点を重ねない', () => {
+    const ring = ringFromLegs(ORIGIN, [
+      { lengthM: 10, bearingDeg: 90 },
+      { lengthM: 10, bearingDeg: 0 },
+      { lengthM: 10, bearingDeg: 270 },
+      { lengthM: 10, bearingDeg: 180 },
+    ]);
+    expect(ring).toHaveLength(4);
+  });
+});
+
+describe('ストアでの敷地の編集', () => {
+  beforeEach(() => {
+    useProjectStore.setState({ project: createEmptyProject() });
+  });
+
+  const st = () => useProjectStore.getState();
+  const outer = () => st().project.site?.boundary.outer ?? [];
+
+  it('時計回りで渡しても、反時計回りで保存する', () => {
+    st().setSiteOuter([...rect(30, 50)].reverse(), 9, 'provisional');
+    expect(signedArea(outer())).toBeGreaterThan(0);
+    expect(st().project.site?.epsgZone).toBe(9);
+  });
+
+  it('辺の長さを変えると、終点の頂点が辺の向きに沿って動く', () => {
+    st().setSiteOuter(rect(30, 50), 9, 'api');
+    expect(st().setEdgeLength(0, 40)).toBe(true);
+    const m = siteMetrics(outer());
+    expect(m.edges[0]?.lengthM).toBeCloseTo(40, 9);
+    expect(m.areaM2).toBeCloseTo(((40 + 30) / 2) * 50, 6); // 台形になる
+  });
+
+  it('辺が交差する位置には頂点を動かせない', () => {
+    st().setSiteOuter(rect(30, 50), 9, 'api');
+    const before = outer();
+    expect(st().moveVertex(1, { x: ORIGIN.x - 10, y: ORIGIN.y + 25 })).toBe(false);
+    expect(outer()).toEqual(before);
+  });
+
+  it('系番号を変えると座標を変換し直し、戻すと 1mm 以内で元に戻る', () => {
+    st().setSiteOuter(rect(30, 50), 9, 'provisional');
+    const before = outer();
+    st().setZone(8, 'manual');
+    expect(st().project.site?.epsgZone).toBe(8);
+    expect(st().project.zoneSource).toBe('manual');
+    expect(distance(outer()[0] as Vec2, before[0] as Vec2)).toBeGreaterThan(1000);
+    st().setZone(9, 'manual');
+    outer().forEach((v, i) => expect(distance(v, before[i] as Vec2)).toBeLessThanOrEqual(0.001));
+  });
+
+  it('頂点の追加と削除', () => {
+    st().setSiteOuter(rect(30, 50), 9, 'api');
+    st().insertVertexOnEdge(0);
+    expect(outer()).toHaveLength(5);
+    expect(outer()[1]).toEqual({ x: ORIGIN.x + 15, y: ORIGIN.y });
+    expect(st().deleteVertex(1)).toBe(true);
+    expect(outer()).toHaveLength(4);
+    st().deleteVertex(0);
+    expect(st().deleteVertex(0)).toBe(false); // 3 頂点未満にはしない
+    expect(outer()).toHaveLength(3);
+  });
+
+  it('頂点を追加すると、道路に接する辺の index をずらす', () => {
+    st().setSiteOuter(rect(30, 50), 9, 'api');
+    useProjectStore.setState((s) => {
+      if (s.project.site) s.project.site.roadEdges = [0, 2];
+    });
+    st().insertVertexOnEdge(1);
+    expect(st().project.site?.roadEdges).toEqual([0, 3]);
+    st().insertVertexOnEdge(0);
+    expect(st().project.site?.roadEdges).toEqual([0, 1, 4]);
+  });
+
+  it('敷地を消す', () => {
+    st().setSiteOuter(rect(30, 50), 9, 'api');
+    st().clearSite();
+    expect(st().project.site).toBeNull();
+    expect(st().project.zoneSource).toBe('provisional');
+  });
+});

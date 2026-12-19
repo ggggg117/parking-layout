@@ -1,0 +1,162 @@
+/**
+ * ドメイン型（仕様 §3 をベースに、設計書 §3.1 と DECISIONS.md の変更を反映）。
+ *
+ * 座標はすべて平面直角座標系（JGD2011）の m。x = 東、y = 北（測量の X/Y とは逆）。
+ */
+
+import type { Vec2 } from '../geo/vec';
+
+export type { Vec2 };
+
+/** 頂点列。閉じない（最後の頂点と最初の頂点を重ねない）。外周は反時計回り、穴は時計回り。 */
+export type Ring = Vec2[];
+
+export type PolygonM = { outer: Ring; holes: Ring[] };
+
+/** 平面直角座標系の系番号（1〜19）。EPSG コード = 6668 + 系番号 */
+export type PlaneZone =
+  1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19;
+
+export interface Site {
+  id: string;
+  boundary: PolygonM;
+  /** 道路に接する辺の index。辺 i は頂点 i → 頂点 i+1（最後の辺は最後の頂点 → 頂点 0） */
+  roadEdges: number[];
+  setbackM: number;
+  /** 名前は仕様のまま。値は系番号（1〜19）で、EPSG コードではない */
+  epsgZone: PlaneZone;
+}
+
+export type BuildingSide = 'front' | 'back' | 'left' | 'right';
+
+/**
+ * 建物。widthM はローカル x 方向、depthM はローカル y 方向。
+ * rotationDeg は東から反時計回り。front = ローカル +y 側、back = −y、right = +x、left = −x
+ * （建物の内側から正面を見たときの左右）。入口は entranceSide の辺の中点。
+ */
+export interface Building {
+  center: Vec2;
+  widthM: number;
+  depthM: number;
+  rotationDeg: number;
+  entranceSide: BuildingSide;
+  walkwayM: number;
+}
+
+export interface Entrance {
+  id: string;
+  edgeIndex: number;
+  /** 辺上の位置（0〜1）。辺の始点が 0 */
+  t: number;
+  widthM: number;
+  kind: 'in' | 'out' | 'both';
+}
+
+export interface Exclusion {
+  id: string;
+  polygon: Ring;
+}
+
+export type StallKind = 'standard' | 'kei' | 'accessible';
+export type StallAngle = 90 | 60 | 45;
+
+export interface Stall {
+  id: string;
+  kind: StallKind;
+  /** 4 頂点。角度付きの場合は前辺の幅 P・奥行き D の平行四辺形（DECISIONS Q4） */
+  polygon: Ring;
+  angleDeg: StallAngle;
+  /** 面している車路 */
+  aisleId: string;
+  /** 属する列（7.6 の詰め直しと 7.7 の列の長さのばらつきに使う） */
+  rowId: string;
+  number: number;
+  /** 手動で編集した区画 */
+  locked: boolean;
+}
+
+export type AisleKind = 'main' | 'cross' | 'connector';
+
+export interface Aisle {
+  id: string;
+  kind: AisleKind;
+  centerline: Vec2[];
+  widthM: number;
+  oneWay: boolean;
+  /** 一方通行の向き。centerline の順方向が 1 */
+  direction?: 1 | -1;
+}
+
+export type CrossAisleMode = 'none' | 'oneEnd' | 'both';
+
+export interface CandidateParams {
+  /** 0 <= axisDeg < 180 */
+  axisDeg: number;
+  offsetM: number;
+  stallAngleDeg: StallAngle;
+  crossAisleMode: CrossAisleMode;
+}
+
+export type WarningCode =
+  | 'AISLE_BELOW_LEGAL_MIN'
+  | 'CONNECTOR_NARROWED'
+  | 'ENTRANCE_NARROWED'
+  | 'SHARED_PASSAGE_NARROW'
+  | 'UNREACHABLE_REMOVED'
+  | 'ISLAND_UNREACHABLE'
+  | 'PARKING_ACT_TECH_STANDARD'
+  | 'PARKING_ACT_NOTIFICATION'
+  | 'ENTRANCE_NEAR_CORNER'
+  | 'DEAD_END_FIXED'
+  | 'TURNING_CUT'
+  | 'ACCESSIBLE_SHORTFALL'
+  | 'LOCKED_STALL_ORPHAN'
+  | 'ONE_WAY_UNSOLVABLE'
+  | 'ZONE_AUTO_FALLBACK'
+  | 'PDF_SCALE_NOT_FIT';
+
+export interface Warning {
+  code: WarningCode;
+  severity: 'info' | 'warn' | 'error';
+  /** 表示用の日本語 */
+  message: string;
+  /** 地図上で強調する区画・車路の id */
+  targetIds?: string[];
+}
+
+export interface Metrics {
+  total: number;
+  standard: number;
+  kei: number;
+  accessible: number;
+  siteAreaM2: number;
+  buildingAreaM2: number;
+  /** 区画 ∪ 車路（主車路・横断車路・コネクタ）の面積 */
+  parkingAreaM2: number;
+  /** parkingAreaM2 ÷ 総台数 */
+  m2PerStall: number;
+  /** parkingAreaM2 ÷ 敷地面積（駐車場の占有率。建蔽率ではない） */
+  coverageRatio: number;
+  deadEndCount: number;
+  maxWalkToEntranceM: number;
+}
+
+export interface LayoutResult {
+  id: string;
+  stalls: Stall[];
+  aisles: Aisle[];
+  /** 出入口と車路をつなぐ通路 */
+  connectors: Aisle[];
+  axisDeg: number;
+  offsetM: number;
+  stallAngleDeg: StallAngle;
+  crossAisleMode: CrossAisleMode;
+  turnarounds: Ring[];
+  cornerCuts: Ring[];
+  metrics: Metrics;
+  warnings: Warning[];
+  /** 辞書式に比較するベクトル（DECISIONS Q6） */
+  scoreVector: number[];
+  /** 表示用の数値 */
+  score: number;
+}

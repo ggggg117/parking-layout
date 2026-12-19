@@ -1,0 +1,291 @@
+:root {
+  --fg: #1f2328;
+  --muted: #59636e;
+  --line: #d0d7de;
+  --bg: #ffffff;
+  --panel-bg: #f6f8fa;
+  --accent: #e8590c;
+  --primary: #0b5cad;
+  --warn-bg: #fff4e5;
+  --warn-fg: #8a4b00;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    'Hiragino Sans',
+    'Hiragino Kaku Gothic ProN',
+    'Noto Sans JP',
+    Meiryo,
+    sans-serif;
+  color: var(--fg);
+  font-size: 14px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.main {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.map-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.map {
+  position: absolute;
+  inset: 0;
+}
+
+.basemap-switch {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  display: flex;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 15%);
+}
+
+.basemap-switch button {
+  border: 0;
+  border-radius: 0;
+  padding: 6px 12px;
+  background: var(--bg);
+}
+
+.basemap-switch button.active {
+  background: var(--primary);
+  color: #fff;
+}
+
+.map-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 36px;
+  transform: translateX(-50%);
+  background: rgb(31 35 40 / 85%);
+  color: #fff;
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.map-label {
+  pointer-events: none;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 4px;
+}
+
+.map-label.edge {
+  background: rgb(255 255 255 / 90%);
+  color: var(--fg);
+  border: 1px solid var(--accent);
+  font-weight: 600;
+}
+
+.map-label.angle {
+  background: transparent;
+  color: var(--accent);
+  font-size: 11px;
+  transform: translate(0, -14px);
+  text-shadow:
+    0 0 2px #fff,
+    0 0 2px #fff,
+    0 0 2px #fff;
+}
+
+.map-label.area {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.panel {
+  width: 420px;
+  flex: none;
+  overflow-y: auto;
+  border-left: 1px solid var(--line);
+  background: var(--panel-bg);
+}
+
+.panel-header {
+  padding: 12px 16px 4px;
+}
+
+.panel-header h1 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.panel-section {
+  padding: 8px 16px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.panel-section h2 {
+  font-size: 15px;
+  margin: 8px 0;
+}
+
+.panel-section h3 {
+  font-size: 13px;
+  margin: 14px 0 6px;
+}
+
+.placeholder h2 {
+  color: var(--muted);
+}
+
+.block {
+  margin: 10px 0;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+}
+
+.row.gap {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.row .label {
+  margin-right: 8px;
+}
+
+.summary {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 12px;
+}
+
+.warn {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+
+button {
+  font: inherit;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button.primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.small-btn {
+  padding: 2px 6px;
+  font-size: 12px;
+}
+
+select {
+  font: inherit;
+  padding: 3px 4px;
+}
+
+table.grid {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--bg);
+  font-size: 12px;
+}
+
+table.grid th,
+table.grid td {
+  border: 1px solid var(--line);
+  padding: 2px 4px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+table.grid th {
+  background: #eef1f4;
+  font-weight: 600;
+}
+
+input.num {
+  width: 100%;
+  min-width: 70px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 2px 3px;
+}
+
+input.num:hover,
+input.num:focus {
+  border-color: var(--line);
+  background: #fff;
+}
+
+.draft-edges {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
+
+details > summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.disclaimer {
+  flex: none;
+  padding: 6px 12px;
+  font-size: 13px;
+  text-align: center;
+  background: #fff8c5;
+  border-top: 1px solid #d4a72c;
+  color: #4d2d00;
+}
