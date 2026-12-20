@@ -75,6 +75,7 @@ export function createSite(outer: Ring, zone: PlaneZone): Site {
     id: 'site',
     boundary: { outer, holes: [] },
     roadEdges: [],
+    intersectionVertices: [],
     setbackM: 0,
     epsgZone: zone,
   };

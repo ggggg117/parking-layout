@@ -22,7 +22,7 @@
     "gen:projection-ref": "python3 scripts/gen_projection_ref.py > tests/fixtures/projection_ref.json"
   },
   "dependencies": {
-    "clipper2-js": "1.2.4",
+    "clipper2-ts": "3.0.1",
     "immer": "^11.2.15",
     "maplibre-gl": "^6.23.0",
     "proj4": "^2.23.0",

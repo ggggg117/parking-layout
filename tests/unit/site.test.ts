@@ -8,7 +8,7 @@ import { signedArea } from '../../src/geo/polygon';
 import { distance, type Vec2 } from '../../src/geo/vec';
 import { useProjectStore } from '../../src/store/projectStore';
 import { createEmptyProject } from '../../src/domain/project';
-import type { Ring } from '../../src/domain/types';
+import type { Building, Entrance, Ring } from '../../src/domain/types';
 
 const ORIGIN: Vec2 = { x: -12_000, y: -35_000 }; // IX 系の東京付近
 
@@ -126,10 +126,10 @@ describe('ストアでの敷地の編集', () => {
     st().insertVertexOnEdge(0);
     expect(outer()).toHaveLength(5);
     expect(outer()[1]).toEqual({ x: ORIGIN.x + 15, y: ORIGIN.y });
-    expect(st().deleteVertex(1)).toBe(true);
+    expect(st().deleteVertex(1).ok).toBe(true);
     expect(outer()).toHaveLength(4);
     st().deleteVertex(0);
-    expect(st().deleteVertex(0)).toBe(false); // 3 頂点未満にはしない
+    expect(st().deleteVertex(0).ok).toBe(false); // 3 頂点未満にはしない
     expect(outer()).toHaveLength(3);
   });
 
@@ -144,10 +144,136 @@ describe('ストアでの敷地の編集', () => {
     expect(st().project.site?.roadEdges).toEqual([0, 1, 4]);
   });
 
-  it('敷地を消す', () => {
+  it('敷地を消すと、出入口・建物・除外エリアも消える', () => {
     st().setSiteOuter(rect(30, 50), 9, 'api');
+    st().setBuilding(building());
+    st().addExclusion({ id: 'x1', polygon: rect(5, 5) });
+    st().setRoadEdge(0, true);
+    st().addEntrance(entrance('e1', 0, 0.5));
     st().clearSite();
     expect(st().project.site).toBeNull();
     expect(st().project.zoneSource).toBe('provisional');
+    expect(st().project.entrances).toEqual([]);
+    expect(st().project.building).toBeNull();
+    expect(st().project.exclusions).toEqual([]);
+  });
+
+  it('描き直すと道路の辺と出入口は消え、建物と除外エリアは残る', () => {
+    st().setSiteOuter(rect(30, 50), 9, 'api');
+    st().setRoadEdge(0, true);
+    st().addEntrance(entrance('e1', 0, 0.5));
+    st().setBuilding(building());
+    st().setSiteOuter(rect(40, 60), 9, 'provisional');
+    expect(st().project.site?.roadEdges).toEqual([]);
+    expect(st().project.entrances).toEqual([]);
+    expect(st().project.building).not.toBeNull();
+  });
+
+  it('道路の辺の印を外すと、その辺の出入口も消える', () => {
+    st().setSiteOuter(rect(30, 50), 9, 'api');
+    st().setRoadEdge(0, true);
+    st().setRoadEdge(2, true);
+    st().addEntrance(entrance('e1', 0, 0.5));
+    st().addEntrance(entrance('e2', 2, 0.5));
+    expect(st().project.site?.roadEdges).toEqual([0, 2]);
+    expect(st().setRoadEdge(0, false)).toBe(1);
+    expect(st().project.site?.roadEdges).toEqual([2]);
+    expect(st().project.entrances.map((e) => e.id)).toEqual(['e2']);
+  });
+
+  it('地図上の編集（頂点の追加）で、出入口は同じ位置のまま新しい辺に付け替わる', () => {
+    st().setSiteOuter(rect(30, 50), 9, 'api');
+    st().setRoadEdge(0, true);
+    st().addEntrance(entrance('e1', 0, 0.75));
+    const o = outer();
+    const inserted = [o[0] as Vec2, { x: ORIGIN.x + 15, y: ORIGIN.y }, ...o.slice(1)];
+    const r = st().editSiteOuter(inserted);
+    expect(r).toEqual({ ok: true, removedEntrances: 0 });
+    expect(st().project.site?.roadEdges).toEqual([0, 1]);
+    expect(st().project.entrances[0]?.edgeIndex).toBe(1);
+    expect(st().project.entrances[0]?.t).toBeCloseTo(0.5, 9);
+  });
+
+  it('頂点を削除すると、道路の辺が 1 本にまとまる', () => {
+    st().setSiteOuter(rect(30, 50), 9, 'api');
+    st().insertVertexOnEdge(0);
+    st().setRoadEdge(1, true);
+    expect(st().deleteVertex(1)).toEqual({ ok: true, removedEntrances: 0 });
+    expect(st().project.site?.roadEdges).toEqual([0]);
+  });
+
+  it('系番号を変えると、建物と除外エリアも変換し直す', () => {
+    st().setSiteOuter(rect(30, 50), 9, 'api');
+    st().setBuilding(building());
+    st().addExclusion({ id: 'x1', polygon: rect(5, 5) });
+    const b0 = st().project.building as Building;
+    const x0 = st().project.exclusions[0]?.polygon as Ring;
+    st().setZone(8, 'manual');
+    expect(distance(st().project.building?.center as Vec2, b0.center)).toBeGreaterThan(1000);
+    st().setZone(9, 'manual');
+    const b1 = st().project.building as Building;
+    expect(distance(b1.center, b0.center)).toBeLessThan(0.001);
+    expect(b1.rotationDeg).toBeCloseTo(b0.rotationDeg, 6);
+    st().project.exclusions[0]?.polygon.forEach((v, i) =>
+      expect(distance(v, x0[i] as Vec2)).toBeLessThan(0.001),
+    );
+  });
+
+  it('建物の変更と、セットバック・有料の設定', () => {
+    st().setSiteOuter(rect(30, 50), 9, 'api');
+    st().setBuilding(building());
+    st().updateBuilding({ widthM: 20, rotationDeg: 45 });
+    expect(st().project.building?.widthM).toBe(20);
+    expect(st().project.building?.depthM).toBe(18);
+    st().setSetback(1.5);
+    expect(st().project.site?.setbackM).toBe(1.5);
+    st().setSetback(-1);
+    expect(st().project.site?.setbackM).toBe(1.5);
+    st().setFeeCharged(true);
+    expect(st().project.feeCharged).toBe(true);
+  });
+
+  it('「交差点」の印：付け外し、頂点の追加で番号がずれ、描き直すと消える', () => {
+    st().setSiteOuter(rect(30, 50), 9, 'api');
+    st().setIntersectionVertex(2, true);
+    st().setIntersectionVertex(1, true);
+    st().setIntersectionVertex(9, true); // 存在しない頂点は無視
+    expect(st().project.site?.intersectionVertices).toEqual([1, 2]);
+    st().setIntersectionVertex(1, false);
+    expect(st().project.site?.intersectionVertices).toEqual([2]);
+    st().insertVertexOnEdge(0); // 頂点 1 の位置に追加 → 頂点 2 は 3 に
+    expect(st().project.site?.intersectionVertices).toEqual([3]);
+    st().setSiteOuter(rect(20, 20), 9, 'api');
+    expect(st().project.site?.intersectionVertices).toEqual([]);
+  });
+
+  it('除外エリアは自己交差する形を受け付けない', () => {
+    st().setSiteOuter(rect(30, 50), 9, 'api');
+    st().addExclusion({ id: 'x1', polygon: rect(5, 5) });
+    const bow: Ring = [
+      { x: 0, y: 0 },
+      { x: 5, y: 5 },
+      { x: 5, y: 0 },
+      { x: 0, y: 5 },
+    ];
+    expect(st().updateExclusion('x1', bow)).toBe(false);
+    expect(st().updateExclusion('x1', rect(6, 6))).toBe(true);
+    st().removeExclusion('x1');
+    expect(st().project.exclusions).toEqual([]);
   });
 });
+
+function building(): Building {
+  return {
+    center: { x: ORIGIN.x + 15, y: ORIGIN.y + 25 },
+    widthM: 13,
+    depthM: 18,
+    rotationDeg: 0,
+    entranceSide: 'front',
+    walkwayM: { front: 1.5, back: 1.5, left: 1.5, right: 1.5 },
+  };
+}
+
+function entrance(id: string, edgeIndex: number, t: number): Entrance {
+  return { id, edgeIndex, t, widthM: 6, kind: 'both' };
+}

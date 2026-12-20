@@ -4,34 +4,7 @@
  */
 
 import { expect, test, type Page } from '@playwright/test';
-
-// 1×1 の灰色の PNG
-const TILE_PNG = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGM4ceIEAAS0AlkWLoFAAAAAAElFTkSuQmCC',
-  'base64',
-);
-
-async function stubGsi(page: Page, muniCd = '13101'): Promise<{ tiles: string[] }> {
-  const tiles: string[] = [];
-  await page.route('**/cyberjapandata.gsi.go.jp/**', async (route) => {
-    tiles.push(route.request().url());
-    await route.fulfill({
-      status: 200,
-      contentType: 'image/png',
-      headers: { 'access-control-allow-origin': '*' },
-      body: TILE_PNG,
-    });
-  });
-  await page.route('**/mreversegeocoder.gsi.go.jp/**', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      headers: { 'access-control-allow-origin': '*' },
-      body: JSON.stringify({ results: { muniCd, lv01Nm: '' } }),
-    });
-  });
-  return { tiles };
-}
+import { TILE_PNG, stubGsi } from './helpers';
 
 test('免責表示が常に出ている', async ({ page }) => {
   await stubGsi(page);

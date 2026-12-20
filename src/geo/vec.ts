@@ -13,8 +13,6 @@ export const EPS_M = 1e-3;
 export const EPS_AREA_M2 = 1e-4;
 /** 角度の許容誤差 [deg] */
 export const EPS_ANGLE_DEG = 1e-6;
-/** 配置可能領域で捨てる破片の面積 [m²]（仕様 7.1） */
-export const MIN_FRAGMENT_M2 = 1.0;
 /** clipper2 に渡すときのスケール（m → mm 整数） */
 export const MM_PER_M = 1000;
 

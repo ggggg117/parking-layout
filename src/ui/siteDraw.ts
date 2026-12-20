@@ -1,6 +1,9 @@
 /**
- * Terra Draw（MapLibre アダプタ）で敷地の多角形を描く・頂点を動かすためのコントローラー。
+ * Terra Draw（MapLibre アダプタ）で敷地と除外エリアの多角形を描く・頂点を動かすためのコントローラー。
  * React には依存しない。座標は経緯度で受け渡しする（平面直角座標への変換は呼び出し側で行う）。
+ *
+ * 敷地は 'polygon' モード、除外エリアは 'exclusion' モード（同じ多角形の作図モードを名前を変えて
+ * もう 1 つ作ったもの）で描く。除外エリアの地物の id は、ストアの除外エリアの id と同じにする。
  */
 
 import type { Map as MapLibreMap } from 'maplibre-gl';
@@ -17,15 +20,23 @@ import type { LngLat } from '../geo/projection';
 type FeatureId = string | number;
 
 export interface SiteDrawCallbacks {
-  /** 作図中（カーソルに追従する頂点を含む） */
+  /** 敷地の作図中（カーソルに追従する頂点を含む） */
   onDraft: (lngLats: LngLat[]) => void;
-  /** 多角形を閉じた */
+  /** 敷地の多角形を閉じた */
   onDrawn: (lngLats: LngLat[]) => void;
-  /** 頂点のドラッグ・追加・削除が終わった */
+  /** 敷地の頂点のドラッグ・追加・削除が終わった */
   onEdited: (lngLats: LngLat[]) => void;
+  /** 除外エリアの多角形を閉じた */
+  onExclusionDrawn: (id: string, lngLats: LngLat[]) => void;
+  /** 除外エリアの頂点のドラッグ・追加・削除が終わった */
+  onExclusionEdited: (id: string, lngLats: LngLat[]) => void;
 }
 
+export type DrawTarget = 'site' | 'exclusion';
+
 const SITE_COLOR = '#e8590c';
+const EXCLUSION_COLOR = '#c92a2a';
+const EXCLUSION_MODE = 'exclusion';
 /** 経緯度の比較の許容誤差（約 0.01mm） */
 const LNGLAT_EPS = 1e-10;
 
@@ -74,7 +85,11 @@ function roundCoord(v: number): number {
   return Math.round(v * PRECISION_FACTOR) / PRECISION_FACTOR;
 }
 
-function polygonFeature(id: FeatureId, ring: LngLat[]): GeoJSONStoreFeatures {
+function polygonFeature(
+  id: FeatureId,
+  ring: LngLat[],
+  mode: string = 'polygon',
+): GeoJSONStoreFeatures {
   const closed = [...ring, ring[0] as LngLat].map(([lng, lat]) => [
     roundCoord(lng),
     roundCoord(lat),
@@ -83,8 +98,13 @@ function polygonFeature(id: FeatureId, ring: LngLat[]): GeoJSONStoreFeatures {
     id,
     type: 'Feature',
     geometry: { type: 'Polygon', coordinates: [closed] },
-    properties: { mode: 'polygon' },
+    properties: { mode },
   };
+}
+
+/** 選択中の多角形の色（敷地はオレンジ、除外エリアは赤） */
+function colorOf(f: GeoJSONStoreFeatures): `#${string}` {
+  return f.properties.mode === EXCLUSION_MODE ? EXCLUSION_COLOR : SITE_COLOR;
 }
 
 export class SiteDrawController {
@@ -106,33 +126,44 @@ export class SiteDrawController {
       outlineColor: SITE_COLOR,
       outlineWidth: 3,
     } as const;
+    const validation = (feature: GeoJSONStoreFeatures) => ValidateNotSelfIntersecting(feature);
+    const editFlags = {
+      feature: {
+        draggable: false,
+        validation,
+        coordinates: { draggable: true, midpoints: true, deletable: true },
+      },
+    };
     this.draw = new TerraDraw({
       adapter,
       modes: [
         new TerraDrawPolygonMode({
           styles,
-          validation: (feature) => ValidateNotSelfIntersecting(feature),
+          validation,
+          keyEvents: { cancel: 'Escape', finish: 'Enter' },
+        }),
+        new TerraDrawPolygonMode({
+          modeName: EXCLUSION_MODE,
+          styles: {
+            fillColor: EXCLUSION_COLOR,
+            fillOpacity: 0.25,
+            outlineColor: EXCLUSION_COLOR,
+            outlineWidth: 2,
+          },
+          validation,
           keyEvents: { cancel: 'Escape', finish: 'Enter' },
         }),
         new TerraDrawSelectMode({
-          flags: {
-            polygon: {
-              feature: {
-                draggable: false,
-                validation: (feature) => ValidateNotSelfIntersecting(feature),
-                coordinates: { draggable: true, midpoints: true, deletable: true },
-              },
-            },
-          },
+          flags: { polygon: editFlags, [EXCLUSION_MODE]: editFlags },
           styles: {
-            selectedPolygonColor: SITE_COLOR,
-            selectedPolygonFillOpacity: 0.12,
-            selectedPolygonOutlineColor: SITE_COLOR,
+            selectedPolygonColor: colorOf,
+            selectedPolygonFillOpacity: 0.15,
+            selectedPolygonOutlineColor: colorOf,
             selectedPolygonOutlineWidth: 3,
             selectionPointColor: '#ffffff',
-            selectionPointOutlineColor: SITE_COLOR,
+            selectionPointOutlineColor: colorOf,
             selectionPointWidth: 5,
-            midPointColor: SITE_COLOR,
+            midPointColor: colorOf,
             midPointOutlineColor: '#ffffff',
           },
         }),
@@ -144,13 +175,14 @@ export class SiteDrawController {
   }
 
   private handleChange = (ids: FeatureId[]): void => {
-    if (this.draw.getMode() !== 'polygon') return;
+    const mode = this.draw.getMode();
+    if (mode !== 'polygon' && mode !== EXCLUSION_MODE) return;
     for (const id of ids) {
       const f = this.draw.getSnapshotFeature(id);
-      if (!f || f.properties.mode !== 'polygon') continue;
+      if (!f || f.properties.mode !== mode) continue;
       if (f.geometry.type !== 'Polygon' && f.geometry.type !== 'LineString') continue;
       this.drawingId = id;
-      this.cb.onDraft(ringOf(f));
+      if (mode === 'polygon') this.cb.onDraft(ringOf(f));
       return;
     }
   };
@@ -166,7 +198,13 @@ export class SiteDrawController {
       this.cb.onDrawn(ringOf(f));
       return;
     }
+    if (context.mode === EXCLUSION_MODE && context.action === 'draw') {
+      this.drawingId = null;
+      this.cb.onExclusionDrawn(String(id), ringOf(f));
+      return;
+    }
     if (id === this.siteId) this.cb.onEdited(ringOf(f));
+    else if (f.properties.mode === EXCLUSION_MODE) this.cb.onExclusionEdited(String(id), ringOf(f));
   };
 
   private safeRemove(id: FeatureId): void {
@@ -174,9 +212,15 @@ export class SiteDrawController {
   }
 
   /** 新しく描き始める（既存の敷地は、描き終わるまで残す） */
-  startDrawing(): void {
-    if (this.siteId !== null) this.draw.deselectFeature(this.siteId);
-    this.draw.setMode('polygon');
+  startDrawing(target: DrawTarget = 'site'): void {
+    this.deselectAll();
+    this.draw.setMode(target === 'site' ? 'polygon' : EXCLUSION_MODE);
+  }
+
+  private deselectAll(): void {
+    for (const f of this.draw.getSnapshot()) {
+      if (f.properties.selected) this.draw.deselectFeature(f.id as FeatureId);
+    }
   }
 
   /** 作図をやめる */
@@ -189,10 +233,58 @@ export class SiteDrawController {
 
   /** 敷地を選択して頂点を動かせる状態にする */
   enterEditMode(): void {
-    this.draw.setMode('select');
+    if (this.draw.getMode() !== 'select') this.draw.setMode('select');
     if (this.siteId !== null && this.draw.getSnapshotFeature(this.siteId)) {
       this.draw.selectFeature(this.siteId);
     }
+  }
+
+  /** 除外エリアを選択して頂点を動かせる状態にする */
+  selectExclusion(id: string): void {
+    if (this.draw.getMode() !== 'select') this.draw.setMode('select');
+    if (!this.draw.getSnapshotFeature(id)) return;
+    this.deselectAll();
+    this.draw.selectFeature(id);
+  }
+
+  /**
+   * 地図のクリックを Terra Draw に渡さない（出入口を置くあいだ）。
+   * 選択した敷地の辺の中点の印をクリックして頂点を足してしまわないようにする。
+   */
+  pause(): void {
+    if (this.draw.getMode() !== 'static') this.draw.setMode('static');
+  }
+
+  /** 描画中かどうか（敷地または除外エリア） */
+  isDrawing(): boolean {
+    const m = this.draw.getMode();
+    return m === 'polygon' || m === EXCLUSION_MODE;
+  }
+
+  /**
+   * ストアの除外エリアを地図に反映する。地図にあってストアにないものは消し、
+   * 形が違うものは更新し、ないものは追加する。
+   */
+  showExclusions(items: ReadonlyArray<{ id: string; ring: LngLat[] }>): void {
+    if (this.isDrawing()) return;
+    const want = new Map(items.map((x) => [x.id, x.ring]));
+    for (const f of this.draw.getSnapshot()) {
+      if (f.properties.mode !== EXCLUSION_MODE) continue;
+      if (!want.has(String(f.id))) this.safeRemove(f.id as FeatureId);
+    }
+    const toAdd: GeoJSONStoreFeatures[] = [];
+    for (const { id, ring } of items) {
+      if (ring.length < 3) continue;
+      const cur = this.draw.getSnapshotFeature(id);
+      if (cur) {
+        if (!sameRing(ringOf(cur), ring)) {
+          this.draw.updateFeatureGeometry(id, polygonFeature(id, ring, EXCLUSION_MODE).geometry);
+        }
+      } else {
+        toAdd.push(polygonFeature(id, ring, EXCLUSION_MODE));
+      }
+    }
+    if (toAdd.length > 0) this.draw.addFeatures(toAdd);
   }
 
   /** 現在の敷地の経緯度 */
@@ -205,7 +297,7 @@ export class SiteDrawController {
    * すでに同じ形なら何もしない（Terra Draw → ストア → Terra Draw のループを防ぐ）。
    */
   showSite(ring: LngLat[] | null): void {
-    if (this.draw.getMode() === 'polygon') return;
+    if (this.isDrawing()) return;
     if (!ring || ring.length < 3) {
       if (this.siteId !== null) this.safeRemove(this.siteId);
       this.siteId = null;

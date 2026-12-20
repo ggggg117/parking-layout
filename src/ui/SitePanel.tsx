@@ -1,5 +1,6 @@
 /**
- * 右側のパネル：敷地。作図の開始・中止、系番号、辺と頂点の数値編集、数値での作図。
+ * 右側のパネル：敷地。作図の開始・中止、系番号、辺（道路に接する辺の指定）と頂点の数値編集、
+ * セットバック、有料／無料、数値での作図。
  */
 
 import { useMemo, useState } from 'react';
@@ -14,9 +15,13 @@ import {
   cancelDrawing,
   clearSite,
   createSiteFromLegs,
+  removedEntrancesNotice,
   setZoneManually,
   startDrawing,
 } from './siteActions';
+import { toggleRoadEdge } from './inputActions';
+import { useStandards } from './derived';
+import { roadCornerVertices } from '../domain/entrance';
 
 function ZoneBlock() {
   const site = useProjectStore((s) => s.project.site);
@@ -96,8 +101,22 @@ function SiteTables() {
   const moveVertex = useProjectStore((s) => s.moveVertex);
   const insertVertexOnEdge = useProjectStore((s) => s.insertVertexOnEdge);
   const deleteVertex = useProjectStore((s) => s.deleteVertex);
+  const setSetback = useProjectStore((s) => s.setSetback);
+  const feeCharged = useProjectStore((s) => s.project.feeCharged);
+  const setFeeCharged = useProjectStore((s) => s.setFeeCharged);
+  const setIntersectionVertex = useProjectStore((s) => s.setIntersectionVertex);
   const setNotice = useUiStore((s) => s.setNotice);
+  const std = useStandards();
   const m = useMemo(() => (site ? siteMetrics(site.boundary.outer, true) : null), [site]);
+  const { corners, autoCorners } = useMemo(() => {
+    if (!site) return { corners: new Set<number>(), autoCorners: new Set<number>() };
+    const ring = site.boundary.outer;
+    const min = std.roadCornerMinTurnDeg;
+    return {
+      corners: roadCornerVertices(ring, site.roadEdges, site.intersectionVertices, min),
+      autoCorners: roadCornerVertices(ring, site.roadEdges, [], min),
+    };
+  }, [site, std]);
   if (!site || !m) return null;
 
   const rejectCrossing = (ok: boolean): boolean => {
@@ -116,11 +135,37 @@ function SiteTables() {
         </div>
       </div>
 
+      <div className="block form-grid">
+        <span className="label">セットバック [m]</span>
+        <span>
+          <NumberField
+            value={site.setbackM}
+            digits={2}
+            min={0}
+            ariaLabel="セットバック"
+            onCommit={(v) => {
+              setSetback(v);
+              return true;
+            }}
+          />
+        </span>
+        <span className="label">料金</span>
+        <label className="row gap-small">
+          <input
+            type="checkbox"
+            checked={feeCharged}
+            onChange={(e) => setFeeCharged(e.target.checked)}
+          />
+          料金を徴収する（駐車場法の届出の判定に使う）
+        </label>
+      </div>
+
       <h3>辺</h3>
       <table className="grid" data-testid="edge-table">
         <thead>
           <tr>
             <th>辺</th>
+            <th>道路</th>
             <th>長さ [m]</th>
             <th>方位角</th>
             <th />
@@ -128,9 +173,17 @@ function SiteTables() {
         </thead>
         <tbody>
           {m.edges.map((e) => (
-            <tr key={e.index}>
+            <tr key={e.index} className={site.roadEdges.includes(e.index) ? 'road' : ''}>
               <td>
                 {e.index + 1}（{e.index + 1}→{((e.index + 1) % m.vertices.length) + 1}）
+              </td>
+              <td className="center">
+                <input
+                  type="checkbox"
+                  aria-label={`辺 ${e.index + 1} は道路に接する`}
+                  checked={site.roadEdges.includes(e.index)}
+                  onChange={(ev) => toggleRoadEdge(e.index, ev.target.checked)}
+                />
               </td>
               <td>
                 <NumberField
@@ -157,10 +210,16 @@ function SiteTables() {
         </tbody>
       </table>
       <p className="muted small">
+        「道路」は道路に接する辺です（出入口はこの辺にだけ置けます）。
         辺の長さを変えると、終点の頂点が辺の向きに沿って動きます。方位角は北から時計回り。
       </p>
 
       <h3>頂点（平面直角座標 [m]。x＝東、y＝北）</h3>
+      <p className="muted small">
+        「交差点」は出入口の角の判定に使います（交差点の側端・道路の曲がり角から 5m
+        以内に出入口を設けない）。道路の辺どうしが接する角（角地）は自動で印が付きます。
+        隣地との境界で終わる頂点は、印を付けなければ角としません。
+      </p>
       <table className="grid" data-testid="vertex-table">
         <thead>
           <tr>
@@ -168,12 +227,13 @@ function SiteTables() {
             <th>x（東）</th>
             <th>y（北）</th>
             <th>内角</th>
+            <th title="出入口の「角」の判定に使う（駐車場法施行令 第7条）">交差点</th>
             <th />
           </tr>
         </thead>
         <tbody>
           {m.vertices.map((v, i) => (
-            <tr key={i}>
+            <tr key={i} className={corners.has(i) ? 'corner' : ''}>
               <td>{i + 1}</td>
               <td>
                 <NumberField
@@ -192,13 +252,32 @@ function SiteTables() {
                 />
               </td>
               <td>{formatDeg(m.interiorAnglesDeg[i] ?? Number.NaN)}</td>
+              <td className="center">
+                <input
+                  type="checkbox"
+                  aria-label={`頂点 ${i + 1} は交差点・道路の曲がり角`}
+                  title={
+                    autoCorners.has(i)
+                      ? '道路の辺どうしが接する角（角地）なので、自動で角とします'
+                      : '交差点・道路の曲がり角なら印を付けます'
+                  }
+                  checked={corners.has(i)}
+                  disabled={autoCorners.has(i)}
+                  onChange={(ev) => setIntersectionVertex(i, ev.target.checked)}
+                />
+              </td>
               <td>
                 <button
                   type="button"
                   className="small-btn"
                   disabled={m.vertices.length <= 3}
                   onClick={() => {
-                    if (!deleteVertex(i)) setNotice('この頂点を削除すると辺が交差します。');
+                    const r = deleteVertex(i);
+                    setNotice(
+                      r.ok
+                        ? removedEntrancesNotice(r.removedEntrances)
+                        : 'この頂点を削除すると辺が交差します。',
+                    );
                   }}
                 >
                   削除
@@ -302,18 +381,25 @@ function NumericDraw() {
 export function SitePanel() {
   const site = useProjectStore((s) => s.project.site);
   const drawMode = useUiStore((s) => s.drawMode);
+  const drawTarget = useUiStore((s) => s.drawTarget);
   const notice = useUiStore((s) => s.notice);
+  const drawingSite = drawMode === 'drawing' && drawTarget === 'site';
 
   return (
     <section className="panel-section" aria-labelledby="site-heading">
       <h2 id="site-heading">1. 敷地</h2>
       <div className="row gap">
-        {drawMode === 'drawing' ? (
+        {drawingSite ? (
           <button type="button" onClick={cancelDrawing}>
             作図をやめる
           </button>
         ) : (
-          <button type="button" className="primary" onClick={startDrawing}>
+          <button
+            type="button"
+            className="primary"
+            disabled={drawMode === 'drawing'}
+            onClick={() => startDrawing('site')}
+          >
             {site ? '敷地を描き直す' : '地図上で敷地を描く'}
           </button>
         )}
@@ -328,13 +414,14 @@ export function SitePanel() {
           {notice}
         </p>
       )}
-      {drawMode === 'drawing' && <DraftSummary />}
+      {drawingSite && <DraftSummary />}
       <ZoneBlock />
       <SiteTables />
       {drawMode !== 'drawing' && <NumericDraw />}
       {site && drawMode !== 'drawing' && (
         <p className="muted small">
           地図上の頂点をドラッグして動かせます。辺の中点の印をドラッグすると頂点を追加できます。
+          敷地を描き直すと、道路の辺と出入口は消えます（建物と除外エリアは残ります）。
         </p>
       )}
     </section>
