@@ -7,7 +7,9 @@
  *   3. 区画と車路（主車路・横断車路）が重ならない
  *   4. 区画は、面している主車路の帯の縁に前辺で接している
  *   5. 最後の確認で落ちる区画がなく、動的計画法の台数と置いた台数が一致する
- * 仕様 10.2 の「出入口から到達できる」「車いす使用者用区画の数」は、動線の検証と合わせて M4 で加える。
+ * 一方通行の向きを車路の区間ごとにランダムに変えても（網全体から向きを決めるとき。DECISIONS M4-Q1）、
+ * 1〜3 と、区画が面している区間の進行方向へ傾くことが成り立つことも確かめる（既定で 300 回。PROP_RUNS で変えられる）。
+ * 仕様 10.2 の「出入口から到達できる」「車いす使用者用区画の数」は tests/property/evaluate.property.test.ts。
  */
 
 import * as fc from 'fast-check';
@@ -20,7 +22,15 @@ import { containsConvexRing, convexRingsOverlap } from '../../src/geo/polygon';
 import { EPS_GEOM_M, EPS_M, distance, type Vec2 } from '../../src/geo/vec';
 import { computeBuildable } from '../../src/layout/buildable';
 import { aisleRects } from '../../src/layout/metrics';
-import { packIsland } from '../../src/layout/packer';
+import {
+  frameIsland,
+  layoutRow,
+  packIsland,
+  redirectFrame,
+  rowStalls,
+  type PackedStall,
+} from '../../src/layout/packer';
+import type { AisleDir } from '../../src/layout/modules';
 import { layoutPivot, placeCandidate } from '../../src/layout/pipeline';
 import { buildingArb, exclusionsArb, setbackArb, siteRing } from './generators';
 
@@ -148,6 +158,78 @@ describe('1 つの候補での配置の性質', () => {
         },
       ),
       { numRuns: 80 },
+    );
+  }, 60_000);
+
+  it('一方通行の向きを区間ごとに変えても、重ならず、面している区間の向きへ傾く', () => {
+    fc.assert(
+      fc.property(
+        siteRing,
+        setbackArb,
+        buildingArb,
+        exclusionsArb,
+        paramsArb.filter((p) => p.stallAngleDeg !== 90),
+        fc.array(fc.boolean(), { minLength: 64, maxLength: 64 }),
+        (outer, setbackM, building, exclusions, params, flips) => {
+          const site = { ...createSite(outer, 9), setbackM, roadEdges: [0] };
+          const input = { site, building, entrances: [], exclusions, feeCharged: false };
+          const buildable = computeBuildable(input, std);
+          const opts = { pivot: layoutPivot(site), entrancePoints: [] };
+          const stalls: { s: PackedStall; b: Box }[] = [];
+          const rects: { r: Ring; b: Box }[] = [];
+          buildable.islands.forEach((is, i) => {
+            const f0 = frameIsland(is, `i${i}`, params, std, opts);
+            // 一方通行の車路ごとに、向きをランダムに反転する
+            const dirs = new Map<string, AisleDir>();
+            f0.aisles.forEach((a, k) => {
+              if (a.oneWay && a.direction !== undefined && flips[k % flips.length] === true) {
+                dirs.set(a.key, a.direction === 1 ? -1 : 1);
+              }
+            });
+            const f = redirectFrame(f0, dirs);
+            const dirOf = new Map(f.aisles.map((a) => [a.key, a.direction ?? 1]));
+            const { D, cot } = f.dims;
+            for (const row of f.rows) {
+              const r = rowStalls(f, layoutRow(f, row));
+              expect(r.rejected).toBe(0);
+              for (const s of r.stalls) {
+                stalls.push({ s, b: box(s.polygon) });
+                // 傾き：奥の辺は、面している区間の進行方向へ D·cotθ ずれる
+                const local = s.polygon.map(f.toLocal);
+                const yF = row.strip.yFront;
+                const front = local.filter((v) => Math.abs(v.y - yF) < EPS_GEOM_M);
+                const back = local.filter((v) => Math.abs(v.y - yF) >= EPS_GEOM_M);
+                const shift =
+                  Math.min(...back.map((v) => v.x)) - Math.min(...front.map((v) => v.x));
+                expect(Math.abs(shift - (dirOf.get(s.aisleKey) ?? 1) * D * cot)).toBeLessThan(
+                  EPS_GEOM_M,
+                );
+              }
+            }
+            for (const a of f.aisles) for (const r of aisleRects(a)) rects.push({ r, b: box(r) });
+          });
+          // 1. 区画どうしが重ならない
+          for (let i = 0; i < stalls.length; i++) {
+            for (let j = i + 1; j < stalls.length; j++) {
+              const p = stalls[i] as (typeof stalls)[number];
+              const q = stalls[j] as (typeof stalls)[number];
+              if (!boxesMeet(p.b, q.b)) continue;
+              expect(convexRingsOverlap(p.s.polygon, q.s.polygon, EPS_GEOM_M)).toBe(false);
+            }
+          }
+          // 2. 配置可能領域の内側、3. 車路と重ならない
+          for (const { s, b } of stalls) {
+            expect(buildable.islands.some((is) => containsConvexRing(is, s.polygon, EPS_M))).toBe(
+              true,
+            );
+            for (const a of rects) {
+              if (!boxesMeet(b, a.b)) continue;
+              expect(convexRingsOverlap(s.polygon, a.r, EPS_GEOM_M)).toBe(false);
+            }
+          }
+        },
+      ),
+      { numRuns: Number(process.env.PROP_RUNS ?? 300) },
     );
   }, 60_000);
 });
