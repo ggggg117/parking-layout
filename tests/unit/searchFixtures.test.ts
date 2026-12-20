@@ -1,8 +1,11 @@
 /**
  * 固定ケース（仕様 10.1）の探索の結果（M4 の完了条件）。手計算の過程は tests/fixtures/README.md。
  *
- * - rect_30x50・rect_40x60_cvs（A）・rect_40x60_cvs_b（B）：探索の 1 位が、手計算の最良案の台数 ±1
+ * - rect_30x50・rect_40x60_cvs（A）・rect_40x60_cvs_b（B）・rect_30x50_cvs_center：探索の 1 位が、
+ *   手計算の最良案の台数 ±1
  *   （DECISIONS M4：1 位 ≥ 手計算 − 1。手計算より 2 台以上多ければ、手で確かめて期待値を更新する）
+ * - rect_30x50_cvs_center：建物のわきの帯が 5m でも、角度付きの案が除外されずに残る
+ *   （一方通行の向きを網全体から決める。DECISIONS M4-Q1）
  * - l_shape：全区画に到達でき、重なりがゼロ
  * - trapezoid：最良の角度が最長辺と平行（±2°）
  * - flag_lot：竿の部分に区画を置かず、コネクタだけが通る
@@ -60,27 +63,81 @@ function expectValid(fx: Fixture, plans: readonly LayoutResult[]): void {
   }
 }
 
-describe.each(['rect_30x50', 'rect_40x60_cvs', 'rect_40x60_cvs_b'])('%s：探索の 1 位', (name) => {
-  const fx = loadFixture(name);
-  const hand = fx.search?.handBest;
+describe.each(['rect_30x50', 'rect_40x60_cvs', 'rect_40x60_cvs_b', 'rect_30x50_cvs_center'])(
+  '%s：探索の 1 位',
+  (name) => {
+    const fx = loadFixture(name);
+    const hand = fx.search?.handBest;
 
-  it('手計算の最良案の候補を完全評価すると、手計算どおりの台数', () => {
-    expect(hand).toBeDefined();
-    if (!hand) return;
-    const ev = evaluateCandidate(createEvalContext(fx.input, STANDARDS), hand.params);
-    expect(ev.excluded).toBeNull();
-    expect(ev.result.metrics.total).toBe(hand.total);
+    it('手計算の最良案の候補を完全評価すると、手計算どおりの台数', () => {
+      expect(hand).toBeDefined();
+      if (!hand) return;
+      const ev = evaluateCandidate(createEvalContext(fx.input, STANDARDS), hand.params);
+      expect(ev.excluded).toBeNull();
+      expect(ev.result.metrics.total).toBe(hand.total);
+    });
+
+    it(
+      `1 位は手計算の最良案（${hand?.total ?? '?'} 台）±1 で、3 案とも 10.2 の性質を満たす`,
+      async () => {
+        const { res } = await searched(name);
+        const best = res.plans[0];
+        expect(best).toBeDefined();
+        if (!best || !hand) return;
+        expect(Math.abs(best.metrics.total - hand.total)).toBeLessThanOrEqual(1);
+        expect(res.plans).toHaveLength(3);
+        expectValid(fx, res.plans);
+      },
+      TIMEOUT,
+    );
+  },
+);
+
+describe('rect_30x50_cvs_center：建物のわきの帯が 5m でも角度付きの案が残る（DECISIONS M4-Q1）', () => {
+  const fx = loadFixture('rect_30x50_cvs_center');
+  const ctx = createEvalContext(fx.input, STANDARDS);
+  const angled = fx.search?.handAngled ?? [];
+
+  it('手計算の 2 案（60°・45°、軸 0°）がある', () => {
+    expect(angled.map((h) => h.params.stallAngleDeg)).toEqual([60, 45]);
   });
 
-  it(
-    `1 位は手計算の最良案（${hand?.total ?? '?'} 台）±1 で、3 案とも 10.2 の性質を満たす`,
-    async () => {
-      const { res } = await searched(name);
-      const best = res.plans[0];
-      expect(best).toBeDefined();
-      if (!best || !hand) return;
-      expect(Math.abs(best.metrics.total - hand.total)).toBeLessThanOrEqual(1);
-      expect(res.plans).toHaveLength(3);
+  for (const hand of angled) {
+    const p = hand.params;
+    it(`${p.stallAngleDeg}°・軸 ${p.axisDeg}°・開始位置 ${p.offsetM}m：除外されず、手計算どおり ${hand.total} 台。外周を回る一方通行`, () => {
+      const ev = evaluateCandidate(ctx, p);
+      expect(ev.excluded).toBeNull();
+      expect(ev.result.metrics.total).toBe(hand.total);
+      expect(ev.result.warnings.map((w) => w.code)).not.toContain('ONE_WAY_UNSOLVABLE');
+      // 交互の向きでは、わきの帯の横断車路が段ごとに逆向きになり、真ん中の主車路の切れ端のところで
+      // 流れが途切れる。網全体から決めた向きでは、建物の前と裏の全幅の 2 本が逆向きになり、建物のまわりを回る
+      // （横断車路の向きまでの確認は tests/unit/lean.test.ts の checkRing）
+      const full = ev.result.aisles.filter(
+        (a) =>
+          a.kind === 'main' &&
+          Math.abs((a.centerline[1] as Vec2).x - (a.centerline[0] as Vec2).x) > 29,
+      );
+      expect(full).toHaveLength(2);
+      expect(full[0]?.direction).toBe(-(full[1]?.direction ?? 0));
+      expectValid(fx, [ev.result]);
+    });
+  }
+
+  it.each([[60], [45]] as const)(
+    '%i° だけで探索しても案が残り、1 位は手計算 − 1 以上',
+    async (angle) => {
+      const { evaluator } = localEvaluator(fx.input, STANDARDS);
+      const res = await runSearch(fx.input.site, fx.input.building, STANDARDS, evaluator, {
+        stallAngles: [angle],
+        concurrency: 1,
+        buildableAreaM2: ctx.buildable.areaM2,
+      });
+      const hand = angled.find((h) => h.params.stallAngleDeg === angle);
+      expect(res.plans.length).toBeGreaterThan(0);
+      expect(res.excludedCount).toBeLessThan(res.fullCount);
+      expect((res.plans[0] as LayoutResult).metrics.total).toBeGreaterThanOrEqual(
+        (hand?.total ?? 0) - 1,
+      );
       expectValid(fx, res.plans);
     },
     TIMEOUT,

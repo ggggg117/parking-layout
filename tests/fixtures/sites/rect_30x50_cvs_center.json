@@ -1,0 +1,64 @@
+{
+  "name": "rect_30x50_cvs_center",
+  "summary": "rect_30x50 の中央にコンビニ（間口 18 × 奥行き 13m、歩行帯 正面 2m・ほか 1m、正面を南の道路へ）。建物＋歩行帯は x 5〜25・y 16.5〜32.5 で、両わきの帯の幅は 5m（一方通行の向きを網全体から決める確認。DECISIONS M4-Q1）",
+  "epsgZone": 9,
+  "origin": [1000, 2000],
+  "outer": [
+    [0, 0],
+    [30, 0],
+    [30, 50],
+    [0, 50]
+  ],
+  "roadEdges": [0],
+  "setbackM": 0,
+  "building": {
+    "center": [15, 25],
+    "widthM": 18,
+    "depthM": 13,
+    "rotationDeg": 180,
+    "entranceSide": "front",
+    "walkwayM": { "front": 2, "back": 1, "left": 1, "right": 1 }
+  },
+  "entrances": [
+    {
+      "edgeIndex": 0,
+      "t": 0.5,
+      "widthM": 6,
+      "kind": "both"
+    }
+  ],
+  "exclusions": [],
+  "buildableAreaM2": 1180,
+  "search": {
+    "handBest": {
+      "params": {
+        "axisDeg": 0,
+        "offsetM": 0.5,
+        "stallAngleDeg": 90,
+        "crossAisleMode": "none"
+      },
+      "total": 19
+    },
+    "handAngled": [
+      {
+        "params": {
+          "axisDeg": 0,
+          "offsetM": 0,
+          "stallAngleDeg": 60,
+          "crossAisleMode": "both"
+        },
+        "total": 18
+      },
+      {
+        "params": {
+          "axisDeg": 0,
+          "offsetM": 1,
+          "stallAngleDeg": 45,
+          "crossAisleMode": "both"
+        },
+        "total": 15
+      }
+    ]
+  },
+  "cases": []
+}

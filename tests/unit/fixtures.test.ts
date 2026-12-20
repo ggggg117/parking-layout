@@ -31,8 +31,13 @@ function rotateInput(input: LayoutInput, c: Vec2, deg: number): LayoutInput {
 }
 
 describe('固定ケースがそろっている', () => {
-  it('rect_30x50 と rect_40x60_cvs（A：建物を道路側）、rect_40x60_cvs_b（B：建物を奥）がある', () => {
-    expect(RECT).toEqual(['rect_30x50', 'rect_40x60_cvs', 'rect_40x60_cvs_b']);
+  it('rect_30x50 と rect_40x60_cvs（A：建物を道路側）、rect_40x60_cvs_b（B：建物を奥）、rect_30x50_cvs_center（中央にコンビニ）がある', () => {
+    expect(RECT).toEqual([
+      'rect_30x50',
+      'rect_30x50_cvs_center',
+      'rect_40x60_cvs',
+      'rect_40x60_cvs_b',
+    ]);
   });
 });
 
@@ -70,26 +75,29 @@ for (const name of RECT) {
       });
     }
 
-    it('座標が大きくても同じ台数（10 万 m ずらす）', () => {
-      const far = loadFixture(name, { x: -45_000.37, y: 98_000.81 });
-      for (const c of fx.cases) {
-        expect(placeCandidate(far.input, c.params, STANDARDS).result.metrics.total).toBe(
-          c.expected.total,
-        );
-      }
-    });
-
-    it('敷地ごと回しても、軸を同じだけ回せば同じ台数', () => {
-      for (const deg of [27, 133.5]) {
-        const rot = rotateInput(fx.input, { x: 1015, y: 2020 }, deg);
+    // 1 つの候補の台数（M3 の期待値）がある固定ケースだけ
+    if (fx.cases.length > 0) {
+      it('座標が大きくても同じ台数（10 万 m ずらす）', () => {
+        const far = loadFixture(name, { x: -45_000.37, y: 98_000.81 });
         for (const c of fx.cases) {
-          const params = { ...c.params, axisDeg: (c.params.axisDeg + deg) % 180 };
-          // 180° を超えて回した場合は、軸の向きが反転するので開始位置の基準（y の最小）が変わる。
-          // ここでは 180° 未満の回転だけを確かめる
-          const got = placeCandidate(rot, params, STANDARDS).result.metrics.total;
-          if (c.params.axisDeg + deg < 180) expect(got).toBe(c.expected.total);
+          expect(placeCandidate(far.input, c.params, STANDARDS).result.metrics.total).toBe(
+            c.expected.total,
+          );
         }
-      }
-    });
+      });
+
+      it('敷地ごと回しても、軸を同じだけ回せば同じ台数', () => {
+        for (const deg of [27, 133.5]) {
+          const rot = rotateInput(fx.input, { x: 1015, y: 2020 }, deg);
+          for (const c of fx.cases) {
+            const params = { ...c.params, axisDeg: (c.params.axisDeg + deg) % 180 };
+            // 180° を超えて回した場合は、軸の向きが反転するので開始位置の基準（y の最小）が変わる。
+            // ここでは 180° 未満の回転だけを確かめる
+            const got = placeCandidate(rot, params, STANDARDS).result.metrics.total;
+            if (c.params.axisDeg + deg < 180) expect(got).toBe(c.expected.total);
+          }
+        }
+      });
+    }
   });
 }

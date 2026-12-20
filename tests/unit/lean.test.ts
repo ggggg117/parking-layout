@@ -1,7 +1,8 @@
 /**
  * 角度付きの区画の向き（M4 の確認）：区画の傾きが、面している主車路の進行方向と合っていること。
  * あわせて、一方通行のループで横断車路の向きが主車路の流れとつながっていることを確かめる。
- * 最後に、横断車路の幅（一方通行は主車路と同じ幅）で、コンビニのわきの 5m に入るかを確かめる。
+ * 横断車路の幅（一方通行は主車路と同じ幅）で、コンビニのわきの 5m に入るかを確かめる。
+ * 最後に、一方通行の向きを網全体から決めた案（DECISIONS M4-Q1）でも、傾きが向きに合うことを確かめる。
  *
  * 判定の方法（実装とは別に、世界座標の形だけから求める）：
  *   - 面している主車路（stall.aisleId）の中心線の向き u と進行方向 direction から、
@@ -14,6 +15,7 @@ import { describe, expect, it } from 'vitest';
 import { STANDARDS } from '../../src/config/standards';
 import type { Aisle, CandidateParams, LayoutResult, Stall } from '../../src/domain/types';
 import { add, dot, normalize, scale, sub, type Vec2 } from '../../src/geo/vec';
+import { createEvalContext, evaluateCandidate } from '../../src/layout/evaluate';
 import { placeCandidate, type LayoutInput } from '../../src/layout/pipeline';
 import { stallDims } from '../../src/layout/stallGeometry';
 import { loadFixture } from './fixtureLoader';
@@ -38,6 +40,8 @@ function checkLean(result: LayoutResult, angle: 60 | 45): void {
   const aisles = new Map(result.aisles.map((x) => [x.id, x]));
   expect(result.stalls.length).toBeGreaterThan(0);
   for (const s of result.stalls) {
+    // 車いす使用者用区画は 90° の長方形（DECISIONS Q5）
+    if (s.kind === 'accessible') continue;
     const aisle = aisles.get(s.aisleId);
     expect(aisle?.kind).toBe('main');
     if (!aisle) continue;
@@ -208,6 +212,50 @@ describe('横断車路の幅（M3 の確認）：コンビニのわきの 5m', (
         STANDARDS,
       );
       expect(besideBuilding(result)).toEqual([]);
+    }
+  });
+});
+
+/**
+ * 建物のまわりを回るループ（rect_30x50_cvs_center・軸 0°）：建物の前と裏の全幅の主車路が逆向きで、
+ * 東のわきの横断車路は下の主車路の流れを受けて上へ、西のわきの横断車路は下へ向かう。
+ * 交互の向きでは、わきの帯の横断車路が段ごとに逆向きになり、真ん中の主車路の切れ端のところで流れが
+ * 途切れる（入ってくる車路がない）
+ */
+function checkRing(result: LayoutResult): void {
+  const width = (a: Aisle): number =>
+    Math.abs((a.centerline[1] as Vec2).x - (a.centerline[0] as Vec2).x);
+  const full = result.aisles
+    .filter((a) => a.kind === 'main' && width(a) > 29)
+    .sort((a, b) => (a.centerline[0] as Vec2).y - (b.centerline[0] as Vec2).y);
+  expect(full).toHaveLength(2);
+  const bottom = full[0]?.direction ?? 0;
+  expect(full[1]?.direction).toBe(-bottom);
+  const crosses = result.aisles.filter((a) => a.kind === 'cross');
+  expect(crosses.length).toBeGreaterThanOrEqual(4);
+  for (const c of crosses) {
+    // 横断車路の中心線は下から上（direction 1 が上向き）
+    expect((c.centerline[1] as Vec2).y).toBeGreaterThan((c.centerline[0] as Vec2).y);
+    const east = (c.centerline[0] as Vec2).x > 1015;
+    expect(c.direction).toBe(east ? bottom : -bottom);
+  }
+}
+
+describe('網全体から決めた一方通行の向きでも、区画は面している主車路の進行方向へ傾く（DECISIONS M4-Q1）', () => {
+  const fx = loadFixture('rect_30x50_cvs_center');
+  const ctx = createEvalContext(fx.input, STANDARDS);
+
+  it.each([[60], [45]] as const)('rect_30x50_cvs_center・軸 0°・%i°（完全評価の案）', (angle) => {
+    for (const offsetM of [0, 1, 2.5]) {
+      const ev = evaluateCandidate(ctx, {
+        axisDeg: 0,
+        offsetM,
+        stallAngleDeg: angle,
+        crossAisleMode: 'both',
+      });
+      expect(ev.excluded).toBeNull();
+      checkLean(ev.result, angle);
+      checkRing(ev.result);
     }
   });
 });
