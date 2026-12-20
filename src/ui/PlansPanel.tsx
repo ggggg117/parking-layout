@@ -9,9 +9,10 @@ import type { CrossAisleMode, LayoutResult, StallAngle, Warning } from '../domai
 import { EXCLUSION_CAUSES, EXCLUSION_CAUSE_LABEL } from '../layout/exclusion';
 import { mainAisleSpec, stallDims } from '../layout/stallGeometry';
 import { useProjectStore } from '../store/projectStore';
-import { selectedPlan, useResultStore, type SearchStats } from '../store/resultStore';
+import { useResultStore, type SearchStats } from '../store/resultStore';
 import { useUiStore } from '../store/uiStore';
 import { useStandards } from './derived';
+import { useEffectivePlan, useEffectivePlans } from './effectivePlans';
 import { formatArea, formatLength } from './format';
 import { cancelSearch, runSearchNow } from './useAutoSearch';
 
@@ -71,7 +72,47 @@ function PlanCard({
         {plan.stallAngleDeg}°・軸 {plan.axisDeg.toFixed(1)}°・横断車路{' '}
         {CROSS_LABEL[plan.crossAisleMode]}
       </span>
+      {plan.edited && (
+        <span className="plan-line plan-edited" data-testid="plan-edited">
+          手動編集あり
+        </span>
+      )}
     </button>
+  );
+}
+
+/** 手動編集の状態と、再計算したときの扱い（DECISIONS Q2） */
+function EditNotice({
+  locked,
+  deleted,
+  basis,
+  searchedLocked,
+}: {
+  locked: number;
+  deleted: number;
+  basis: { axisDeg: number; stallAngleDeg: StallAngle } | null;
+  searchedLocked: boolean;
+}) {
+  if (locked === 0 && deleted === 0) return null;
+  const parts = [
+    ...(locked > 0 ? [`ロック ${locked} 台`] : []),
+    ...(deleted > 0 ? [`削除 ${deleted} 台`] : []),
+  ];
+  return (
+    <div className="small edit-notice" data-testid="edit-notice">
+      <p>
+        手動編集：{parts.join('・')}。手動編集では再計算しません。「再計算」を押すと、
+        {deleted > 0 && '削除した区画の跡には区画を置かず、'}
+        {locked > 0 && 'ロックした区画を残して'}探し直します。
+      </p>
+      {locked > 0 && basis && (
+        <p className="muted">
+          ロックした区画があるあいだは、軸 {basis.axisDeg.toFixed(1)}°・駐車角度{' '}
+          {basis.stallAngleDeg}° に固定して探します（開始位置と横断車路を変えた案を並べます）。
+          {searchedLocked ? '' : '表示中の案は、固定する前の探索の結果です。'}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -117,8 +158,9 @@ export function PlansPanel() {
   const setStallAngles = useProjectStore((s) => s.setStallAngles);
   const status = useResultStore((s) => s.status);
   const progress = useResultStore((s) => s.progress);
-  const plans = useResultStore((s) => s.plans);
+  const plans = useEffectivePlans();
   const selectedId = useResultStore((s) => s.selectedId);
+  const edits = useProjectStore((s) => s.project.edits);
   const stale = useResultStore((s) => s.stale);
   const stats = useResultStore((s) => s.stats);
   const error = useResultStore((s) => s.error);
@@ -217,11 +259,17 @@ export function PlansPanel() {
       ) : (
         status === 'done' && stats && <NoPlans stats={stats} />
       )}
-      {plans.length > 0 && plans.length < 3 && status === 'done' && (
+      {plans.length > 0 && plans.length < 3 && status === 'done' && !stats?.lockedAxis && (
         <p className="muted small">
           軸の角度が互いに 10° 以上違う案は {plans.length} 案だけでした。
         </p>
       )}
+      <EditNotice
+        locked={edits.lockedStalls.length}
+        deleted={edits.deletedFootprints.length}
+        basis={edits.lockBasis}
+        searchedLocked={stats?.lockedAxis ?? false}
+      />
       <label className="row gap-small small">
         <input
           type="checkbox"
@@ -236,7 +284,7 @@ export function PlansPanel() {
 
 export function SummaryPanel() {
   const std = useStandards();
-  const plan = useResultStore(selectedPlan);
+  const plan = useEffectivePlan();
   const site = useProjectStore((s) => s.project.site);
   const building = useProjectStore((s) => s.project.building);
 

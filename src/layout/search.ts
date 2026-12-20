@@ -72,6 +72,11 @@ export interface SearchOptions {
   onProgress?: (p: SearchProgress) => void;
   /** 配置可能領域の面積（駐車角度の枝刈りに使う） */
   buildableAreaM2: number;
+  /**
+   * 軸の角度をこの値に固定する（ロックした区画があるとき。DECISIONS Q2）。
+   * 角度の細かい探索はしない（開始位置と横断車路のモードだけを探す）
+   */
+  fixedAxisDeg?: number;
 }
 
 export class SearchAborted extends Error {
@@ -195,7 +200,8 @@ export async function runSearch(
     return cands.map((params, i) => ({ params, fast: flat[i] ?? 0 }));
   };
 
-  const axes = axisCandidates(site, building, p);
+  const fixed = opts.fixedAxisDeg;
+  const axes = fixed !== undefined ? [normalizeAxisDeg(fixed)] : axisCandidates(site, building, p);
   const angles = [...opts.stallAngles].sort(
     (a, b) => minAreaPerStall(a, std) - minAreaPerStall(b, std),
   );
@@ -243,7 +249,7 @@ export async function runSearch(
       .map(([a]) => a);
     const known = new Set(axes.map((a) => a.toFixed(3)));
     const newAxes: number[] = [];
-    for (const a of topAxes) {
+    for (const a of fixed !== undefined ? [] : topAxes) {
       for (
         let d = p.refineAngleStepDeg;
         d <= p.refineAngleRangeDeg + 1e-9;

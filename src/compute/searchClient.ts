@@ -9,7 +9,8 @@
  * Worker の作り方は connect で差し替えられる（テストでは同じスレッドの偽物を使う）。
  */
 
-import { SEARCH } from '../config/search';
+import { SEARCH, type SearchParams } from '../config/search';
+import type { ScoringWeights } from '../config/scoring';
 import type { Standards } from '../config/standards';
 import type { CandidateParams, StallAngle } from '../domain/types';
 import type { LayoutInput } from '../layout/pipeline';
@@ -24,7 +25,7 @@ import {
 
 /** Worker 1 つ分の窓口 */
 export interface WorkerHandle {
-  init(id: number, input: LayoutInput, std: Standards): Promise<void>;
+  init(id: number, input: LayoutInput, std: Standards, weights: ScoringWeights): Promise<void>;
   fast(id: number, batch: CandidateParams[]): Promise<number[]>;
   full(id: number, batch: CandidateParams[]): Promise<FullEval[]>;
   terminate(): void;
@@ -33,8 +34,14 @@ export interface WorkerHandle {
 export interface SearchJob {
   input: LayoutInput;
   std: Standards;
+  /** 評価の重み（設定画面で変えられる。DECISIONS P7） */
+  weights: ScoringWeights;
   stallAngles: readonly StallAngle[];
   buildableAreaM2: number;
+  /** 探索の計算上のパラメータ（ロックした区画があるときは、多様性の条件を外す） */
+  params?: SearchParams;
+  /** 軸の角度をこの値に固定する（ロックした区画があるとき。DECISIONS Q2） */
+  fixedAxisDeg?: number;
   onProgress?: (p: SearchProgress) => void;
 }
 
@@ -77,7 +84,9 @@ export class SearchClient {
     const guard = <T>(p: Promise<T>): Promise<T> => Promise.race([p, aborted]);
     aborted.catch(() => undefined);
 
-    await guard(Promise.all(this.slots.map((s) => s.handle.init(id, job.input, job.std))));
+    await guard(
+      Promise.all(this.slots.map((s) => s.handle.init(id, job.input, job.std, job.weights))),
+    );
 
     const withSlot = async <T>(fn: (h: WorkerHandle) => Promise<T>): Promise<T> => {
       const slot = await guard(this.acquire());
@@ -97,6 +106,8 @@ export class SearchClient {
         concurrency: this.slots.length,
         signal,
         buildableAreaM2: job.buildableAreaM2,
+        ...(job.params ? { params: job.params } : {}),
+        ...(job.fixedAxisDeg !== undefined ? { fixedAxisDeg: job.fixedAxisDeg } : {}),
         ...(job.onProgress ? { onProgress: job.onProgress } : {}),
       });
     } finally {

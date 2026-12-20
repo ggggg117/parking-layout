@@ -34,13 +34,21 @@ import {
   registerSiteDraw,
 } from './siteActions';
 import { moveEntranceTo, placeEntranceAt, roundRotation, setPlacingEntrance } from './inputActions';
-import { BUILDING_FILL_LAYER, OverlayLayers, type OverlayData } from './overlayLayers';
+import {
+  BUILDING_FILL_LAYER,
+  OverlayLayers,
+  STALL_FILL_LAYER,
+  type OverlayData,
+} from './overlayLayers';
 import { aisleArrows } from '../layout/drawing';
 import { aisleRects } from '../layout/metrics';
 import { currentStandards, useBuildable, useStandards } from './derived';
 import { UI } from '../config/ui';
 import { ringCentroid } from '../geo/polygon';
-import { selectedPlan, useResultStore } from '../store/resultStore';
+import { useResultStore } from '../store/resultStore';
+import { useEffectivePlan } from './effectivePlans';
+import { clickStall, pruneStallSelection } from './stallEditActions';
+import { EditToolbar } from './EditToolbar';
 import type { LayoutResult } from '../domain/types';
 import { formatArea, formatDeg, formatLength } from './format';
 import {
@@ -166,7 +174,7 @@ export function MapView() {
   const entrances = useProjectStore((s) => s.project.entrances);
   const exclusions = useProjectStore((s) => s.project.exclusions);
   const buildable = useBuildable();
-  const plan = useResultStore(selectedPlan);
+  const plan = useEffectivePlan();
   const faded = useResultStore((s) => s.status === 'running' || s.stale);
   const std = useStandards();
   const stallLabelsRef = useRef<LabelLayer | null>(null);
@@ -187,6 +195,8 @@ export function MapView() {
       maxZoom: 21,
       // PNG 出力（M5）のため描画バッファを保持する
       canvasContextAttributes: { preserveDrawingBuffer: true },
+      // Shift を押しながらのクリックは区画の複数選択に使う（Shift＋ドラッグの範囲ズームは使わない）
+      boxZoom: false,
     });
     m.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'top-right');
     m.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
@@ -284,8 +294,26 @@ export function MapView() {
       const onBuilding =
         m.getLayer(BUILDING_FILL_LAYER) !== undefined &&
         m.queryRenderedFeatures(e.point, { layers: [BUILDING_FILL_LAYER] }).length > 0;
-      if (onBuilding) ui.setSelection({ kind: 'building' });
-      else if (ui.selection) ui.setSelection(null);
+      if (onBuilding) {
+        ui.setSelection({ kind: 'building' });
+        return;
+      }
+      // 区画をクリック（タップ）すると選ぶ（M5 の手動編集）。Shift・Ctrl（⌘）か「複数選択」で足す・外す
+      const hit =
+        m.getLayer(STALL_FILL_LAYER) !== undefined
+          ? m.queryRenderedFeatures(e.point, { layers: [STALL_FILL_LAYER] })[0]
+          : undefined;
+      const id: unknown = hit?.properties['id'];
+      if (typeof id === 'string') {
+        const oe = e.originalEvent;
+        const mod = oe.shiftKey || oe.ctrlKey || oe.metaKey;
+        clickStall(id, ui.multiSelect || mod);
+        return;
+      }
+      // 複数選択のあいだは、区画の外をタップしても選択を外さない（押し間違えで選び直しにならないように）
+      if (ui.selection && !(ui.multiSelect && ui.selection.kind === 'stalls')) {
+        ui.setSelection(null);
+      }
     });
     // Esc キーで選択を外す
     const onKey = (ev: KeyboardEvent) => {
@@ -339,7 +367,10 @@ export function MapView() {
     controllerRef.current?.showExclusions(items);
   }, [ready, exclusions, zone, drawMode]);
 
-  // 出入口を置くあいだは Terra Draw を止める
+  // 出入口を置くあいだと、区画を選んでいるあいだ（手動編集）は Terra Draw を止める。
+  // 案を地図に表示しているあいだは、敷地を選んだ状態にしない（辺の中点の印が区画に重なるため）
+  const editingStalls = selection?.kind === 'stalls';
+  const layoutOnMap = plan !== null && showLayout;
   useEffect(() => {
     if (!ready || !map) return;
     const ctrl = controllerRef.current;
@@ -350,13 +381,15 @@ export function MapView() {
       map.getCanvas().style.cursor = '';
       if (drawMode !== 'drawing') {
         const sel = useUiStore.getState().selectedExclusionId;
-        if (sel) ctrl?.selectExclusion(sel);
+        if (editingStalls) ctrl?.pause();
+        else if (sel) ctrl?.selectExclusion(sel);
+        else if (layoutOnMap) ctrl?.enterSelectModeWithoutSite();
         else ctrl?.enterEditMode();
       }
     }
     // drawMode は依存に入れない（作図の開始・終了は siteActions が Terra Draw を切り替える）
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, map, placing]);
+  }, [ready, map, placing, editingStalls, layoutOnMap]);
 
   // 作図して最初に敷地ができたら、その位置へ地図を寄せる（数値での作図のため）。
   // 画面の外にあるか、小さすぎて操作しにくいときだけ寄せる
@@ -449,6 +482,7 @@ export function MapView() {
       return;
     }
     const z = site.epsgZone;
+    const selectedIds = new Set(selection?.kind === 'stalls' ? selection.ids : []);
     const data: OverlayData = {
       buildable: buildable.islands.map((p) => polygonToLngLat(p, z)),
       fragments: buildable.fragments.map((p) => polygonToLngLat(p, z)),
@@ -481,7 +515,13 @@ export function MapView() {
       layout:
         plan && showLayout
           ? {
-              stalls: plan.stalls.map((st) => ringsToLngLat([st.polygon], z)),
+              stalls: plan.stalls.map((st) => ({
+                id: st.id,
+                coords: ringsToLngLat([st.polygon], z),
+                kind: st.kind,
+                locked: st.locked,
+                selected: selectedIds.has(st.id),
+              })),
               aisles: [...plan.aisles, ...plan.connectors].flatMap((a) =>
                 aisleRects(a).map((r) => ({ coords: ringsToLngLat([r], z), kind: a.kind })),
               ),
@@ -520,6 +560,7 @@ export function MapView() {
         ? shown.stalls.map((st) => ({
             id: st.id,
             number: st.number,
+            locked: st.locked,
             lngLat: toLngLat(ringCentroid(st.polygon), zone),
           }))
         : [];
@@ -538,7 +579,7 @@ export function MapView() {
           key: `stall-${c.id}`,
           lngLat: c.lngLat,
           text: String(c.number),
-          className: faded ? 'stall-number faded' : 'stall-number',
+          className: `stall-number${c.locked ? ' locked' : ''}${faded ? ' faded' : ''}`,
         });
         if (labels.length >= UI.stallLabelMax) break;
       }
@@ -550,6 +591,11 @@ export function MapView() {
       map.off('moveend', refresh);
     };
   }, [map, ready, site, plan, showLayout, faded]);
+
+  // 案が変わったら（Undo・再計算・案の切り替え）、案にない区画を選択から外す
+  useEffect(() => {
+    pruneStallSelection(plan && showLayout ? plan.stalls : []);
+  }, [plan, showLayout]);
 
   // 建物がなくなったら選択を外す
   useEffect(() => {
@@ -677,6 +723,7 @@ export function MapView() {
           空中写真
         </button>
       </div>
+      <EditToolbar />
       {drawMode === 'drawing' && (
         <div className="map-hint" role="status">
           {drawTarget === 'site' ? '敷地' : '除外エリア'}

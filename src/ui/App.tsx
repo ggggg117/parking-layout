@@ -8,10 +8,12 @@ import { SitePanel } from './SitePanel';
 import { InputPanels } from './InputPanels';
 import { PlansPanel, SummaryPanel } from './PlansPanel';
 import { useAutoSearch } from './useAutoSearch';
+import { useEditKeys } from './useEditKeys';
 import { Disclaimer } from './Disclaimer';
 
 export function App() {
   useAutoSearch();
+  useEditKeys();
   return (
     <div className="app">
       <main className="main">

@@ -73,3 +73,38 @@ export async function fillNumber(page: Page, label: string, value: string): Prom
   await f.fill(value);
   await f.press('Enter');
 }
+
+/** 探索の待ち時間の上限（初回は Worker の起動を含む） */
+export const SEARCH_TIMEOUT = 30_000;
+/** 入力を変えてから探索が始まるまで（デバウンス 300ms ＋ 余裕） */
+export const DEBOUNCE_WAIT = 500;
+
+/** ページのエラーとコンソールのエラーを集める */
+export function watchErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text());
+  });
+  return errors;
+}
+
+export const status = (page: Page) => page.getByTestId('search-status');
+
+/** 入力を変えたあと、新しい入力での探索が終わるのを待つ */
+export async function waitForSearch(page: Page): Promise<void> {
+  await page.waitForTimeout(DEBOUNCE_WAIT);
+  await expect(status(page)).toHaveAttribute('data-status', 'done', { timeout: SEARCH_TIMEOUT });
+  await expect(page.locator('.plan-card.faded')).toHaveCount(0);
+}
+
+/** 南の辺を道路にして、その中央（始点から 15m）に出入口を置く */
+export async function addSouthEntrance(page: Page): Promise<void> {
+  await page.getByLabel('辺 1 は道路に接する').check();
+  await page.getByRole('button', { name: '地図上で出入口を置く' }).click();
+  const { south } = await edgeLabelCenters(page);
+  await page.mouse.click(south.x, south.y + 6);
+  await expect(page.getByTestId('entrance-table').locator('tbody tr')).toHaveCount(1);
+  await fillNumber(page, '出入口 1 の位置（辺の始点から中心まで）', '15');
+  await expect(page.getByLabel('出入口 1 の位置（辺の始点から中心まで）')).toHaveValue('15.00');
+}

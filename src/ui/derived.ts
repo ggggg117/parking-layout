@@ -4,7 +4,6 @@
 
 import { useMemo } from 'react';
 import { resolveStandards, type DeepPartial, type Standards } from '../config/standards';
-import type { ManualEdits } from '../domain/project';
 import type { Building, Exclusion, Site, Warning } from '../domain/types';
 import { computeBuildable, type Buildable } from '../layout/buildable';
 import { checkInputs } from '../layout/inputChecks';
@@ -31,7 +30,7 @@ export function useStandards(): Standards {
   return useMemo(() => standardsFor(overrides), [overrides]);
 }
 
-type BuildableDeps = [Site, Building | null, readonly Exclusion[], ManualEdits, Standards];
+type BuildableDeps = [Site, Building | null, readonly Exclusion[], Standards];
 
 /**
  * 直前の入力と結果。地図とパネルの両方で使うので、同じ入力なら計算し直さない
@@ -43,22 +42,25 @@ function buildableFor(deps: BuildableDeps): Buildable {
   if (lastBuildable && lastBuildable.deps.every((d, i) => d === deps[i])) {
     return lastBuildable.result;
   }
-  const [site, building, exclusions, edits, std] = deps;
-  const result = computeBuildable({ site, building, exclusions, edits }, std);
+  const [site, building, exclusions, std] = deps;
+  const result = computeBuildable({ site, building, exclusions }, std);
   lastBuildable = { deps, result };
   return result;
 }
 
-/** 配置可能領域（仕様 7.1）。敷地がなければ null */
+/**
+ * 配置可能領域（仕様 7.1）。敷地がなければ null。
+ * 手動編集（ロックした区画・削除の跡）は含めない。手動編集は自動の再計算のきっかけにしないため
+ * （DECISIONS Q2）。探索するときに、手動編集を障害物として除いた領域を別に作る（useAutoSearch.ts）
+ */
 export function useBuildable(): Buildable | null {
   const std = useStandards();
   const site = useProjectStore((s) => s.project.site);
   const building = useProjectStore((s) => s.project.building);
   const exclusions = useProjectStore((s) => s.project.exclusions);
-  const edits = useProjectStore((s) => s.project.edits);
   return useMemo(
-    () => (site ? buildableFor([site, building, exclusions, edits, std]) : null),
-    [site, building, exclusions, edits, std],
+    () => (site ? buildableFor([site, building, exclusions, std]) : null),
+    [site, building, exclusions, std],
   );
 }
 

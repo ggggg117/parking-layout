@@ -95,5 +95,14 @@ export const CIRCULATION: CirculationParams = {
   orientationMaxSteps: 2000,
 };
 
+/**
+ * ロックした区画があるときの探索（DECISIONS Q2：軸の角度と駐車角度をロックした区画に固定する）。
+ * 軸の角度が 1 つになるので、上位 3 案の角度の差の条件を外し、開始位置を多めに完全評価する
+ */
+export const LOCKED_SEARCH: Pick<SearchParams, 'diversityDeg' | 'fullOffsetsPerAxisMode'> = {
+  diversityDeg: 0,
+  fullOffsetsPerAxisMode: 8,
+};
+
 /** 探索する駐車角度の既定値（仕様 7.4。設定で絞り込める） */
 export const DEFAULT_STALL_ANGLES: StallAngle[] = [90, 60, 45];

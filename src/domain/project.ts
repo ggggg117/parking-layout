@@ -2,6 +2,7 @@
  * プロジェクト全体（入力・設定・手動編集・選択中の案）。JSON 保存のスキーマでもある。
  */
 
+import { SCORING, type ScoringWeights } from '../config/scoring';
 import type { DeepPartial, Standards } from '../config/standards';
 import type {
   Building,
@@ -22,15 +23,33 @@ export interface Settings {
   standards: DeepPartial<Standards>;
   /** 探索する駐車角度 */
   stallAngles: StallAngle[];
+  /** 評価の重み（設定画面で変えられる。DECISIONS P7） */
+  scoring: ScoringWeights;
   pdfScale: 200 | 300 | 500;
+}
+
+/** ロックした区画の軸の角度と駐車角度（ロックがあるあいだは、探索をこれに固定する。DECISIONS Q2） */
+export interface LockBasis {
+  axisDeg: number;
+  stallAngleDeg: StallAngle;
 }
 
 /** 手動編集（DECISIONS Q2） */
 export interface ManualEdits {
-  /** 再計算でもそのまま残す区画 */
+  /** 再計算でもそのまま残す区画（種類を変えた区画は自動でロックする） */
   lockedStalls: Stall[];
   /** 削除した区画の跡（区画を置かない場所） */
   deletedFootprints: Ring[];
+  /** ロックした区画の軸の角度と駐車角度。ロックがなければ null */
+  lockBasis: LockBasis | null;
+}
+
+export function emptyEdits(): ManualEdits {
+  return { lockedStalls: [], deletedFootprints: [], lockBasis: null };
+}
+
+export function hasEdits(e: ManualEdits): boolean {
+  return e.lockedStalls.length > 0 || e.deletedFootprints.length > 0;
 }
 
 export interface Project {
@@ -52,6 +71,7 @@ export interface Project {
 export const DEFAULT_SETTINGS: Settings = {
   standards: {},
   stallAngles: [90, 60, 45],
+  scoring: { ...SCORING },
   pdfScale: 200,
 };
 
@@ -65,7 +85,7 @@ export function createEmptyProject(): Project {
     exclusions: [],
     feeCharged: false,
     settings: structuredClone(DEFAULT_SETTINGS),
-    edits: { lockedStalls: [], deletedFootprints: [] },
+    edits: emptyEdits(),
     selectedPlanId: null,
   };
 }

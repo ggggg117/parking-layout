@@ -11,8 +11,8 @@ export type DrawMode = 'idle' | 'drawing' | 'editing';
 export type DrawTarget = 'site' | 'exclusion';
 /** 地図のクリックで置くもの */
 export type Placing = 'none' | 'entrance';
-/** 地図で選択しているもの（建物：回転のハンドルを出す） */
-export type MapSelection = { kind: 'building' } | null;
+/** 地図で選択しているもの（建物：回転のハンドルを出す。区画：手動編集） */
+export type MapSelection = { kind: 'building' } | { kind: 'stalls'; ids: string[] } | null;
 
 export interface UiState {
   basemap: Basemap;
@@ -35,6 +35,8 @@ export interface UiState {
   notice: string | null;
   /** 地図の中心（数値で作図するときの開始点の既定値） */
   mapCenter: LngLat;
+  /** 区画をタップするたびに選択に足す／外す（スマートフォンでの複数選択） */
+  multiSelect: boolean;
   setBasemap: (b: Basemap) => void;
   setDrawMode: (m: DrawMode) => void;
   setDrawTarget: (t: DrawTarget) => void;
@@ -47,6 +49,7 @@ export interface UiState {
   setZoneDetection: (z: UiState['zoneDetection']) => void;
   setNotice: (msg: string | null) => void;
   setMapCenter: (c: LngLat) => void;
+  setMultiSelect: (v: boolean) => void;
 }
 
 export const useUiStore = create<UiState>()((set) => ({
@@ -62,6 +65,7 @@ export const useUiStore = create<UiState>()((set) => ({
   zoneDetection: { status: 'idle', result: null },
   notice: null,
   mapCenter: [139.7671, 35.6812],
+  multiSelect: false,
   setBasemap: (basemap) => set({ basemap }),
   setDrawMode: (drawMode) => set({ drawMode }),
   setDrawTarget: (drawTarget) => set({ drawTarget }),
@@ -74,4 +78,5 @@ export const useUiStore = create<UiState>()((set) => ({
   setZoneDetection: (zoneDetection) => set({ zoneDetection }),
   setNotice: (notice) => set({ notice }),
   setMapCenter: (mapCenter) => set({ mapCenter }),
+  setMultiSelect: (multiSelect) => set({ multiSelect }),
 }));

@@ -6,7 +6,8 @@
  * Terra Draw のレイヤー（td-polygon など）より下に置き、敷地の頂点の操作を妨げないようにする。
  */
 
-import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
+import type { ExpressionSpecification, GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
+import type { StallKind } from '../domain/types';
 import type { LngLat } from '../geo/projection';
 
 type Position = [number, number];
@@ -34,8 +35,18 @@ export interface OverlayData {
   layout: LayoutOverlay | null;
 }
 
+export interface StallOverlay {
+  id: string;
+  coords: PolygonCoords;
+  kind: StallKind;
+  /** ロックした区画（手動編集） */
+  locked: boolean;
+  /** 選択している区画（手動編集） */
+  selected: boolean;
+}
+
 export interface LayoutOverlay {
-  stalls: PolygonCoords[];
+  stalls: StallOverlay[];
   aisles: Array<{ coords: PolygonCoords; kind: 'main' | 'cross' | 'connector' }>;
   arrows: PolygonCoords[];
   /** 行き止まりの転回スペース */
@@ -55,6 +66,9 @@ export const OVERLAY_COLORS = {
   entrance: { in: '#1971c2', out: '#c2255c', both: '#5f3dc4' },
   corner: '#d6336c',
   stall: '#0c8599',
+  stallKei: '#66a80f',
+  stallAccessible: '#1c7ed6',
+  locked: '#212529',
   aisle: '#868e96',
   crossAisle: '#5c677d',
   connector: '#7048e8',
@@ -65,6 +79,8 @@ export const OVERLAY_COLORS = {
 
 /** 建物のレイヤーの id（ドラッグの判定に使う） */
 export const BUILDING_FILL_LAYER = 'pl-building-fill';
+/** 区画のレイヤーの id（クリック・タップで区画を選ぶ） */
+export const STALL_FILL_LAYER = 'pl-stalls-fill';
 /** 選択しているものの輪郭の色 */
 export const SELECTED_COLOR = '#f08c00';
 
@@ -110,6 +126,10 @@ const LAYOUT_OPACITY: ReadonlyArray<[string, 'fill-opacity' | 'line-opacity', nu
   ['pl-turnarounds-fill', 'fill-opacity', 0.35],
   ['pl-stalls-fill', 'fill-opacity', 0.22],
   ['pl-stalls-line', 'line-opacity', 1],
+  ['pl-stalls-kind-fill', 'fill-opacity', 0.5],
+  ['pl-stalls-locked', 'line-opacity', 1],
+  ['pl-stalls-sel-fill', 'fill-opacity', 0.45],
+  ['pl-stalls-sel-line', 'line-opacity', 1],
   ['pl-arrows-fill', 'fill-opacity', 0.9],
   ['pl-cuts-line', 'line-opacity', 1],
 ];
@@ -166,17 +186,57 @@ export class OverlayLayers {
       source: 'pl-turnarounds',
       paint: { 'fill-color': OVERLAY_COLORS.turnaround, 'fill-opacity': 0.35 },
     });
+    const kindColor: ExpressionSpecification = [
+      'match',
+      ['get', 'kind'],
+      'kei',
+      OVERLAY_COLORS.stallKei,
+      'accessible',
+      OVERLAY_COLORS.stallAccessible,
+      OVERLAY_COLORS.stall,
+    ];
     add({
-      id: 'pl-stalls-fill',
+      id: STALL_FILL_LAYER,
       type: 'fill',
       source: 'pl-stalls',
-      paint: { 'fill-color': OVERLAY_COLORS.stall, 'fill-opacity': 0.22 },
+      paint: { 'fill-color': kindColor, 'fill-opacity': 0.22 },
     });
     add({
       id: 'pl-stalls-line',
       type: 'line',
       source: 'pl-stalls',
-      paint: { 'line-color': OVERLAY_COLORS.stall, 'line-width': 1.2 },
+      paint: { 'line-color': kindColor, 'line-width': 1.2 },
+    });
+    // 軽自動車・車いす使用者用の区画は濃く塗る（標準の区画と見分けやすいように）
+    add({
+      id: 'pl-stalls-kind-fill',
+      type: 'fill',
+      source: 'pl-stalls',
+      filter: ['!=', ['get', 'kind'], 'standard'],
+      paint: { 'fill-color': kindColor, 'fill-opacity': 0.5 },
+    });
+    // ロックした区画は黒の破線で囲む
+    add({
+      id: 'pl-stalls-locked',
+      type: 'line',
+      source: 'pl-stalls',
+      filter: ['==', ['get', 'locked'], true],
+      paint: { 'line-color': OVERLAY_COLORS.locked, 'line-width': 2, 'line-dasharray': [2, 1.5] },
+    });
+    // 選択している区画はオレンジで塗る
+    add({
+      id: 'pl-stalls-sel-fill',
+      type: 'fill',
+      source: 'pl-stalls',
+      filter: ['==', ['get', 'selected'], true],
+      paint: { 'fill-color': SELECTED_COLOR, 'fill-opacity': 0.45 },
+    });
+    add({
+      id: 'pl-stalls-sel-line',
+      type: 'line',
+      source: 'pl-stalls',
+      filter: ['==', ['get', 'selected'], true],
+      paint: { 'line-color': SELECTED_COLOR, 'line-width': 3 },
     });
     add({
       id: 'pl-arrows-fill',
@@ -281,7 +341,14 @@ export class OverlayLayers {
     this.setData('pl-buildable', polygonFeatures(d.showBuildable ? d.buildable : []));
     this.setData('pl-fragments', polygonFeatures(d.showBuildable ? d.fragments : []));
     this.setData('pl-setback', polygonFeatures(d.setback));
-    this.setData('pl-stalls', polygonFeatures(d.layout?.stalls ?? []));
+    this.setData('pl-stalls', {
+      type: 'FeatureCollection',
+      features: (d.layout?.stalls ?? []).map((st) => ({
+        type: 'Feature',
+        properties: { id: st.id, kind: st.kind, locked: st.locked, selected: st.selected },
+        geometry: { type: 'Polygon', coordinates: st.coords.map(close) },
+      })),
+    });
     this.setData('pl-arrows', polygonFeatures(d.layout?.arrows ?? []));
     this.setData('pl-turnarounds', polygonFeatures(d.layout?.turnarounds ?? []));
     this.setData('pl-cuts', polygonFeatures(d.layout?.cornerCuts ?? []));

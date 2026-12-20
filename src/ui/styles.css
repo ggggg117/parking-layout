@@ -528,3 +528,98 @@ table.grid.form th.wrap {
   margin: 0.25rem 0;
   padding-left: 1.25rem;
 }
+
+/* ロックした区画の番号（M5） */
+.map-label.stall-number.locked {
+  background: #212529;
+  color: #fff;
+}
+
+/* 編集のツールバー（M5）：地図の下。スマートフォンでも押しやすい大きさ */
+.edit-toolbar {
+  position: absolute;
+  left: 50%;
+  bottom: 36px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  max-width: calc(100% - 20px);
+  padding: 4px;
+  background: rgb(255 255 255 / 95%);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 20%);
+  font-size: 13px;
+}
+
+.edit-toolbar button {
+  min-width: 40px;
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  touch-action: manipulation;
+}
+
+.edit-toolbar button:disabled {
+  opacity: 0.4;
+}
+
+.edit-toolbar button.on {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.edit-toolbar .sep {
+  width: 1px;
+  align-self: stretch;
+  background: var(--line);
+  margin: 0 2px;
+}
+
+.edit-toolbar .count {
+  font-weight: 600;
+  padding: 0 4px;
+}
+
+.edit-toolbar .hint {
+  color: var(--muted);
+  padding: 0 4px;
+}
+
+.edit-toolbar .kind-group {
+  display: inline-flex;
+  gap: 2px;
+}
+
+@media (max-width: 800px) {
+  .edit-toolbar {
+    bottom: 30px;
+    width: calc(100% - 16px);
+  }
+
+  .edit-toolbar button {
+    min-height: 40px;
+  }
+}
+
+.plan-edited {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.edit-notice {
+  margin: 6px 0;
+  padding: 6px 8px;
+  border-left: 3px solid var(--accent);
+  background: var(--warn-bg);
+}
+
+.edit-notice p {
+  margin: 0.2rem 0;
+}

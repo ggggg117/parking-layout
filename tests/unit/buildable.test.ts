@@ -278,6 +278,7 @@ describe('除外エリア', () => {
               locked: true,
             },
           ],
+          lockBasis: null,
           deletedFootprints: [rect(10, 0, 2.5, 5)],
         },
       },

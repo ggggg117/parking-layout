@@ -6,6 +6,7 @@
  */
 
 import { useEffect } from 'react';
+import { LOCKED_SEARCH, SEARCH } from '../config/search';
 import { UI } from '../config/ui';
 import { connectBrowserWorker } from '../compute/browserWorker';
 import { SearchClient, workerCount } from '../compute/searchClient';
@@ -13,7 +14,8 @@ import { SearchAborted } from '../layout/search';
 import { useProjectStore } from '../store/projectStore';
 import { useResultStore } from '../store/resultStore';
 import { currentStandards, useBuildable, useStandards } from './derived';
-import type { Buildable } from '../layout/buildable';
+import { computeBuildable, type Buildable } from '../layout/buildable';
+import { hasEdits } from '../domain/project';
 
 let client: SearchClient | null = null;
 
@@ -27,7 +29,11 @@ function getClient(): SearchClient {
 
 let lastBuildable: Buildable | null = null;
 
-/** いまの入力で探索する（入力が足りなければ案を消す） */
+/**
+ * いまの入力で探索する（入力が足りなければ案を消す）。
+ * 手動編集があれば、ロックした区画と削除の跡を障害物として除いた領域で探す。ロックした区画があれば、
+ * 軸の角度と駐車角度をロックした区画に固定する（DECISIONS Q2）
+ */
 export function runSearchNow(): void {
   const st = useProjectStore.getState().project;
   const results = useResultStore.getState();
@@ -37,29 +43,36 @@ export function runSearchNow(): void {
     results.clear();
     return;
   }
-  if (st.settings.stallAngles.length === 0) {
+  const lock = st.edits.lockedStalls.length > 0 ? st.edits.lockBasis : null;
+  if (!lock && st.settings.stallAngles.length === 0) {
     client?.cancel();
     results.clear();
     results.fail('探索する駐車角度を 1 つ以上選んでください。');
     return;
   }
   const c = getClient();
-  const stallAngles = st.settings.stallAngles;
+  const stallAngles = lock ? [lock.stallAngleDeg] : st.settings.stallAngles;
+  const std = currentStandards();
+  const input = {
+    site: st.site,
+    building: st.building,
+    entrances: st.entrances,
+    exclusions: st.exclusions,
+    feeCharged: st.feeCharged,
+    ...(hasEdits(st.edits) ? { edits: st.edits } : {}),
+  };
+  const areaM2 = input.edits ? computeBuildable(input, std).areaM2 : buildable.areaM2;
   results.start();
   c.run({
-    input: {
-      site: st.site,
-      building: st.building,
-      entrances: st.entrances,
-      exclusions: st.exclusions,
-      feeCharged: st.feeCharged,
-    },
-    std: currentStandards(),
+    input,
+    std,
+    weights: st.settings.scoring,
     stallAngles,
-    buildableAreaM2: buildable.areaM2,
+    buildableAreaM2: areaM2,
+    ...(lock ? { params: { ...SEARCH, ...LOCKED_SEARCH }, fixedAxisDeg: lock.axisDeg } : {}),
     onProgress: (p) => useResultStore.getState().setProgress(p),
   }).then(
-    (r) => useResultStore.getState().finish(r, stallAngles),
+    (r) => useResultStore.getState().finish(r, stallAngles, lock !== null),
     (e: unknown) => {
       if (e instanceof SearchAborted) return;
       useResultStore.getState().fail(e instanceof Error ? e.message : String(e));
@@ -83,6 +96,7 @@ export function useAutoSearch(): void {
   const exclusions = useProjectStore((s) => s.project.exclusions);
   const feeCharged = useProjectStore((s) => s.project.feeCharged);
   const stallAngles = useProjectStore((s) => s.project.settings.stallAngles);
+  const scoring = useProjectStore((s) => s.project.settings.scoring);
 
   useEffect(() => {
     lastBuildable = buildable;
@@ -94,7 +108,7 @@ export function useAutoSearch(): void {
     useResultStore.getState().markStale();
     const t = setTimeout(runSearchNow, UI.searchDebounceMs);
     return () => clearTimeout(t);
-  }, [std, buildable, site, building, entrances, exclusions, feeCharged, stallAngles]);
+  }, [std, buildable, site, building, entrances, exclusions, feeCharged, stallAngles, scoring]);
 
   useEffect(
     () => () => {
