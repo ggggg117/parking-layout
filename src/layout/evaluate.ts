@@ -35,7 +35,15 @@ import { containsConvexRing, convexRingsOverlap, polygonArea, ringCentroid } fro
 import { EPS_M, add, distance, dot, normalize, scale, sub, type Vec2 } from '../geo/vec';
 import { requiredAccessible, convertSlot, revertSlot } from './accessible';
 import { computeBuildable, type Buildable } from './buildable';
-import { analyze, findDeadEnds, turnaroundRect, turningSectors, usableRanges } from './circulation';
+import {
+  aisleFrontage,
+  analyze,
+  findDeadEnds,
+  turnaroundRect,
+  turningSectors,
+  usableRanges,
+  type GraphAnalysis,
+} from './circulation';
 import {
   createConnectorContext,
   routeBetween,
@@ -51,14 +59,23 @@ import {
   fastIslandCount,
   frameIsland,
   layoutRow,
+  redirectFrame,
   rowStalls,
   type IslandFrame,
   type PackedAisle,
   type PackedStall,
   type RowLayout,
 } from './packer';
+import type { AisleDir } from './modules';
+import { findOrientations, type OrientationOutcome } from './orientation';
 import { candidateId, layoutPivot, type LayoutInput } from './pipeline';
-import { coefficientOfVariation, scoreVector, weightedSecondary, type Secondary } from './scoring';
+import {
+  coefficientOfVariation,
+  compareScore,
+  scoreVector,
+  weightedSecondary,
+  type Secondary,
+} from './scoring';
 import type { Seg } from './visibility';
 import { countCrossings, pathLength, walkPath } from './walk';
 
@@ -197,13 +214,22 @@ function islandWorld(ctx: EvalContext): PolygonM[] {
   return ctx.buildable.islands;
 }
 
-function attempt(ctx: EvalContext, params: CandidateParams, firstDir: 1 | -1): Attempt {
+/** 車路の網：島ごとの枠（列・車路）とコネクタ。一方通行の向きは枠の車路が持つ */
+interface Network {
+  firstDir: 1 | -1;
+  frames: IslandFrame[];
+  connectors: Connector[];
+  entranceNodes: NetEntrance[];
+  hasEntrances: boolean;
+  warnings: Warning[];
+}
+
+/** 1・2：列モジュールを並べ、コネクタを通す（一方通行の向きは交互。firstDir から） */
+function buildNetwork(ctx: EvalContext, params: CandidateParams, firstDir: 1 | -1): Network {
   const { std } = ctx;
   const opts = { pivot: ctx.pivot, entrancePoints: ctx.entrancePoints, firstDir };
   const frames = ctx.buildable.islands.map((is, i) => frameIsland(is, `i${i}`, params, std, opts));
   const packed = frames.flatMap((f) => f.aisles);
-  const islandOf = new Map<string, number>();
-  frames.forEach((f, i) => f.aisles.forEach((a) => islandOf.set(a.key, i)));
   const warnings: Warning[] = [];
 
   // 2. コネクタ
@@ -228,25 +254,12 @@ function attempt(ctx: EvalContext, params: CandidateParams, firstDir: 1 | -1): A
       }
     });
   }
-  const netMain = packed.map(toNet);
-  const build = (): Graph =>
-    buildGraph([...netMain, ...connectors.map((c) => toNet(connectorAisle(c)))], entranceNodes);
-  let g = build();
-  let an = analyze(g, !hasEntrances);
-
-  const reachedIslands = (): Set<number> => {
-    const s = new Set<number>();
-    g.edges.forEach((e, i) => {
-      if (!an.usable[i]) return;
-      const isl = islandOf.get(e.aisleId);
-      if (isl !== undefined) s.add(isl);
-    });
-    return s;
-  };
+  const net: Network = { firstDir, frames, connectors, entranceNodes, hasEntrances, warnings };
 
   // 島どうしをつなぐ
   if (hasEntrances && frames.length > 1) {
     for (let iter = 0; iter < frames.length; iter++) {
+      const { g, an, reachedIslands } = networkGraph(net);
       const reached = reachedIslands();
       if (reached.size === 0) break;
       const unreached = frames
@@ -269,10 +282,79 @@ function attempt(ctx: EvalContext, params: CandidateParams, firstDir: 1 | -1): A
         }
       }
       if (!added) break;
-      g = build();
-      an = analyze(g, false);
     }
   }
+  return net;
+}
+
+/** 網の一方通行の向きを変える（形とコネクタはそのまま） */
+function redirectNetwork(net: Network, dirs: ReadonlyMap<string, AisleDir>): Network {
+  return { ...net, frames: net.frames.map((f) => redirectFrame(f, dirs)) };
+}
+
+/** 網のグラフと、通れる区間 */
+function networkGraph(net: Network): {
+  g: Graph;
+  an: GraphAnalysis;
+  packed: PackedAisle[];
+  islandOf: Map<string, number>;
+  reachedIslands: () => Set<number>;
+} {
+  const packed = net.frames.flatMap((f) => f.aisles);
+  const islandOf = new Map<string, number>();
+  net.frames.forEach((f, i) => f.aisles.forEach((a) => islandOf.set(a.key, i)));
+  const g = buildGraph(
+    [...packed.map(toNet), ...net.connectors.map((c) => toNet(connectorAisle(c)))],
+    net.entranceNodes,
+  );
+  const an = analyze(g, !net.hasEntrances);
+  const reachedIslands = (): Set<number> => {
+    const s = new Set<number>();
+    g.edges.forEach((e, i) => {
+      if (!an.usable[i]) return;
+      const isl = islandOf.get(e.aisleId);
+      if (isl !== undefined) s.add(isl);
+    });
+    return s;
+  };
+  return { g, an, packed, islandOf, reachedIslands };
+}
+
+/** 島・車路のキーを番号の順にくらべる（i0-a2-1 < i0-a10-0） */
+const keyOrder = (a: string, b: string): number => a.localeCompare(b, 'en', { numeric: true });
+
+/**
+ * 網全体から一方通行の向き付けを探す（DECISIONS M4-Q1）。
+ * 向きを選べるのは一方通行の主車路・横断車路。コネクタの向きはそのまま
+ */
+function orientationsFor(net: Network): OrientationOutcome {
+  const { g, an } = networkGraph(net);
+  const units = new Map<string, AisleDir>();
+  const primary = new Set<string>();
+  for (const f of net.frames) {
+    for (const a of f.aisles) {
+      if (!a.oneWay || a.direction === undefined) continue;
+      units.set(a.key, a.direction);
+      if (a.kind === 'main') primary.add(a.key);
+    }
+  }
+  if (units.size === 0) return { kind: 'infeasible', reason: 'no-core' };
+  return findOrientations(
+    { graph: g, stub: an.stub, units, primary, order: keyOrder },
+    {
+      maxSolutions: CIRCULATION.orientationMaxSolutions,
+      maxSteps: CIRCULATION.orientationMaxSteps,
+    },
+  );
+}
+
+/** 3〜7：網を調べ、列を詰め直し、行き止まり・回転・車いす使用者用区画を処理する */
+function attempt(ctx: EvalContext, params: CandidateParams, net: Network): Attempt {
+  const { std } = ctx;
+  const { frames, firstDir, hasEntrances } = net;
+  const connectors = net.connectors;
+  const warnings: Warning[] = [...net.warnings];
+  const { g, an, packed, islandOf, reachedIslands } = networkGraph(net);
 
   // 3. 通れる区間と一方通行の確認
   const ranges = usableRanges(g, an);
@@ -311,10 +393,15 @@ function attempt(ctx: EvalContext, params: CandidateParams, firstDir: 1 | -1): A
     });
     // 成立の条件（M0 設計レビュー 5.7・Q11）：出入口からつながる島のすべての主車路に、
     // 入口から入って出口へ抜けられる区間（切れ端を除く）がある
+    // ただし、切れ端だけの主車路と、交わる車路の帯の外の長さが区画 1 台の幅 P に満たない主車路
+    // （区画を面させられない細片）は除く（DECISIONS M4-Q1）
     for (const i of connected) {
-      for (const a of (frames[i] as IslandFrame).aisles) {
+      const f = frames[i] as IslandFrame;
+      for (const a of f.aisles) {
         if (a.kind !== 'main') continue;
         const t = total.get(a.key) ?? 0;
+        if (t <= EPS_M) continue;
+        if (aisleFrontage(g, a.key) < f.dims.P - EPS_M) continue;
         const sv = served.get(a.key) ?? 0;
         if (sv <= EPS_M) oneWayFail = true;
         unservedM += Math.max(0, t - sv);
@@ -649,22 +736,90 @@ function connectorWarnings(connectors: readonly Connector[], std: Standards): Wa
   return out;
 }
 
-/** 1 つの候補を完全に評価する */
+/** 網の形と一方通行の向き（同じ網を 2 回評価しないため） */
+function networkSignature(net: Network): string {
+  const r = (v: number): number => Math.round(v * 1000);
+  return net.frames
+    .map((f) =>
+      f.aisles
+        .map(
+          (a) =>
+            `${a.key}:${a.centerline.map((p) => `${r(p.x)},${r(p.y)}`).join(' ')}:${a.direction ?? 0}`,
+        )
+        .join(';'),
+    )
+    .join('|');
+}
+
+/** 試した案の順位（小さいほど良い）：除外されるもの（一方通行・車いす使用者用区画の不足）は後ろ */
+const attemptRank = (a: Attempt): number => (a.oneWayFail ? 2 : a.accessibleShortfall ? 1 : 0);
+
+/**
+ * 1 つの候補を完全に評価する。
+ *
+ * 角度付きの案（一方通行）は、交互の向きの案に加えて、網全体から探した強連結な向き付け
+ * （orientation.ts。最大 CIRCULATION.orientationMaxSolutions 通り）を評価し、評価関数で良いものを採る。
+ * 交互の向きで通れない主車路が残るときは、従来どおり交互の向きを反転した網（とその向き付け）も試す
+ * （DECISIONS M4-Q1）
+ */
 export function evaluateCandidate(ctx: EvalContext, params: CandidateParams): Evaluation {
-  const { std, input } = ctx;
-  let att = attempt(ctx, params, 1);
-  let oneWayUnsolvable = false;
-  // 通れない主車路が残るときは、一方通行の向きを反転した案も作り、良いほうを採る
-  if (att.oneWayFail || att.unservedM > EPS_M) {
-    const alt = attempt(ctx, params, -1);
-    const count = (a: Attempt): number => a.rowCache.flat(2).length;
-    if (att.oneWayFail && alt.oneWayFail) {
-      oneWayUnsolvable = true;
-      if (count(alt) > count(att)) att = alt;
-    } else if (att.oneWayFail || (!alt.oneWayFail && count(alt) > count(att))) {
-      att = alt;
+  const net = buildNetwork(ctx, params, 1);
+  const base = attempt(ctx, params, net);
+  const atts: Attempt[] = [base];
+  if (params.stallAngleDeg !== 90 && net.hasEntrances) {
+    const seen = new Set<string>([networkSignature(net)]);
+    const tryNet = (n: Network): Attempt | null => {
+      const sig = networkSignature(n);
+      if (seen.has(sig)) return null;
+      seen.add(sig);
+      const a = attempt(ctx, params, n);
+      atts.push(a);
+      return a;
+    };
+    const tryOrientations = (n: Network): void => {
+      const ori = orientationsFor(n);
+      if (ori.kind !== 'solutions') return;
+      for (const dirs of ori.solutions) tryNet(redirectNetwork(n, dirs));
+    };
+    tryOrientations(net);
+    // 交互の向きで通れない主車路が残るときは、従来どおり交互の向きを反転した網も作る。
+    // 列の並べ方（planStrips）は向きで変わるので、形の違う網になることがある。その網でも向き付けを探す
+    if (base.oneWayFail || base.unservedM > EPS_M) {
+      const net2 = buildNetwork(ctx, params, -1);
+      tryNet(net2);
+      tryOrientations(net2);
     }
   }
+  // 順位・台数・行き止まりの数で絞ってから（評価関数の最初の 2 つは許容誤差 0）、残りを評価して比べる
+  const key = (a: Attempt): [number, number, number] => [
+    attemptRank(a),
+    -a.rowCache.flat(2).length,
+    a.deadEndCount,
+  ];
+  const cmpKey = (x: readonly number[], y: readonly number[]): number =>
+    (x[0] as number) - (y[0] as number) ||
+    (x[1] as number) - (y[1] as number) ||
+    (x[2] as number) - (y[2] as number);
+  const keys = atts.map(key);
+  const bestKey = keys.reduce((b, k) => (cmpKey(k, b) < 0 ? k : b));
+  const oneWayUnsolvable = atts.every((a) => a.oneWayFail);
+  let best: Evaluation | null = null;
+  atts.forEach((a, i) => {
+    if (cmpKey(keys[i] as number[], bestKey) !== 0) return;
+    const ev = finalize(ctx, params, a, oneWayUnsolvable);
+    if (!best || compareScore(ev.result.scoreVector, best.result.scoreVector) < 0) best = ev;
+  });
+  return best ?? finalize(ctx, params, base, oneWayUnsolvable);
+}
+
+/** 8：区画の番号・集計・警告・評価 */
+function finalize(
+  ctx: EvalContext,
+  params: CandidateParams,
+  att: Attempt,
+  oneWayUnsolvable: boolean,
+): Evaluation {
+  const { std, input } = ctx;
 
   // 区画に通し番号（島・列・列の中の順）
   const stalls: Stall[] = [];

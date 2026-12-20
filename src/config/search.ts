@@ -75,6 +75,13 @@ export interface CirculationParams {
   turnMaxDeg: number;
   /** 車いす使用者用区画の置き換えを繰り返す上限（設計書 R5） */
   accessibleMaxIterations: number;
+  /**
+   * 一方通行の向き付けを網全体から探すとき、評価関数で比べる向き付けの最大数（DECISIONS M4-Q1）。
+   * 基準（交互）に近い側と、基準を反転した側から半分ずつ集める
+   */
+  orientationMaxSolutions: number;
+  /** 向き付けの探索の手数の上限（片側ごと。1 手ごとに強連結かを調べる） */
+  orientationMaxSteps: number;
 }
 
 export const CIRCULATION: CirculationParams = {
@@ -84,6 +91,8 @@ export const CIRCULATION: CirculationParams = {
   turnMinDeg: 5,
   turnMaxDeg: 175,
   accessibleMaxIterations: 5,
+  orientationMaxSolutions: 4,
+  orientationMaxSteps: 2000,
 };
 
 /** 探索する駐車角度の既定値（仕様 7.4。設定で絞り込める） */
