@@ -14,7 +14,7 @@ import {
   type StripContext,
   type StripPlanInput,
 } from '../../src/layout/modules';
-import { crossAisleWidth, mainAisleSpec, stallDims } from '../../src/layout/stallGeometry';
+import { crossAisleSpec, mainAisleSpec, stallDims } from '../../src/layout/stallGeometry';
 
 const rect = (x0: number, y0: number, x1: number, y1: number): Ring => [
   { x: x0, y: y0 },
@@ -40,12 +40,13 @@ type Token = 'A' | 'F' | 'P';
 /** 並べ方（記号の列）を、modules.ts とは別に組み立てて台数を数える */
 function evaluate(ctx: StripContext, seq: readonly Token[]): Value {
   const { y0, D, a } = ctx.input;
+  const f = ctx.input.firstDir ?? 1;
   const aisles: Array<{ ya: number; dir: 1 | -1 }> = [];
   const rows: Array<{ ya: number; face: 'below' | 'above'; aisle: number }> = [];
   let y = y0;
   for (const t of seq) {
     if (t === 'A') {
-      aisles.push({ ya: y, dir: aisles.length % 2 === 0 ? 1 : -1 });
+      aisles.push({ ya: y, dir: (aisles.length % 2 === 0 ? f : -f) as 1 | -1 });
       y += a;
     } else {
       rows.push({
@@ -65,7 +66,7 @@ function evaluate(ctx: StripContext, seq: readonly Token[]): Value {
     const lower = r.face === 'below' ? r.aisle : r.aisle - 1;
     const lo = aisles[lower];
     const hi = aisles[lower + 1];
-    const bands = lo && hi ? ctx.crossBands(lo.ya, hi.ya) : [];
+    const bands = lo && hi ? ctx.crossRings(lo.ya, hi.ya) : [];
     stalls += ctx.rowValue(spec, bands);
   }
   return { stalls, aisles: aisles.length, rows: rows.length };
@@ -107,6 +108,7 @@ function context(
   mode: CrossAisleMode,
   offset: number,
   entranceX: number | null,
+  firstDir: 1 | -1 = 1,
 ): StripContext {
   const d = stallDims('standard', angle, STANDARDS);
   const ys = poly.outer.map((v) => v.y);
@@ -118,9 +120,10 @@ function context(
     a: mainAisleSpec(angle, STANDARDS).widthM,
     P: d.P,
     cot: d.cot,
-    crossWidth: crossAisleWidth(STANDARDS),
+    crossWidth: crossAisleSpec(angle, STANDARDS).widthM,
     crossMode: angle === 90 ? mode : 'both',
     entranceX,
+    firstDir,
   };
   return createStripContext(input);
 }
@@ -181,8 +184,12 @@ describe('planStrips：動的計画法 ＝ 全探索', () => {
       for (const mode of modes) {
         it(`${name}・${angle}°・${mode}`, () => {
           for (const offset of [0, 1.3, 2.75]) {
-            for (const ex of [null, 1000]) {
-              const ctx = context(poly, angle, mode, offset, ex);
+            for (const [ex, f] of [
+              [null, 1],
+              [1000, 1],
+              [null, -1],
+            ] as const) {
+              const ctx = context(poly, angle, mode, offset, ex, f);
               const plan = planStrips(ctx);
               const brute = bruteForce(ctx);
               expect({ stalls: plan.stalls, aisles: plan.aisles, rows: plan.rows }).toEqual(brute);
@@ -226,6 +233,19 @@ describe('planStrips：帯の並び', () => {
     }
   });
 
+  it('firstDir = −1 なら向きが逆から始まり、傾きも逆になる', () => {
+    const ctx = context({ outer: rect(0, 0, 30, 50), holes: [] }, 60, 'both', 0, null, -1);
+    const plan = planStrips(ctx);
+    const dirs = plan.strips.flatMap((s) => (s.kind === 'aisle' ? [s.dir] : []));
+    expect(dirs).toEqual([-1, 1, -1]);
+    const cot = 1 / Math.sqrt(3);
+    for (const s of plan.strips) {
+      if (s.kind !== 'row') continue;
+      const dir = dirs[s.aisleIndex] as number;
+      expect(s.slope).toBeCloseTo(s.face === 'below' ? dir * cot : -dir * cot, 9);
+    }
+  });
+
   it('開始位置より上に入らない島は空', () => {
     const ctx = context({ outer: rect(0, 0, 30, 4), holes: [] }, 90, 'none', 0, null);
     expect(planStrips(ctx).strips).toEqual([]);
@@ -237,12 +257,14 @@ describe('横断車路の帯（crossBands）', () => {
     const poly = { outer: rect(0, 0, 30, 50), holes: [] };
     const start = context(poly, 90, 'oneEnd', 0, null).crossBands(5, 21);
     expect(start.length).toBe(1);
-    expect(start[0]?.[0]?.x).toBeCloseTo(0, 9);
+    expect(start[0]?.side).toBe('start');
+    expect(start[0]?.ring[0]?.x).toBeCloseTo(0, 9);
     const end = context(poly, 90, 'oneEnd', 0, 29).crossBands(5, 21);
-    expect(end[0]?.[0]?.x).toBeCloseTo(24, 9);
+    expect(end[0]?.ring[0]?.x).toBeCloseTo(24, 9);
+    expect(end[0]?.side).toBe('end');
     // 帯は下の車路の下端から上の車路の上端まで
-    expect(end[0]?.[0]?.y).toBeCloseTo(5, 9);
-    expect(end[0]?.[2]?.y).toBeCloseTo(27, 9);
+    expect(end[0]?.ring[0]?.y).toBeCloseTo(5, 9);
+    expect(end[0]?.ring[2]?.y).toBeCloseTo(27, 9);
   });
 
   it('両端：間隔が横断車路の幅以上なら 2 本、足りなければ始端だけ', () => {
@@ -257,7 +279,7 @@ describe('横断車路の帯（crossBands）', () => {
     // 下の車路 y 5〜11 は両腕に分かれ、上の車路 y 16〜22 は全幅
     const bands = ctx.crossBands(5, 16);
     expect(bands.length).toBe(2);
-    const xs = bands.map((b) => b[0]?.x ?? Number.NaN).sort((p, q) => p - q);
+    const xs = bands.map((b) => b.ring[0]?.x ?? Number.NaN).sort((p, q) => p - q);
     expect(xs[0]).toBeCloseTo(0, 9);
     expect(xs[1]).toBeCloseTo(30, 9);
   });

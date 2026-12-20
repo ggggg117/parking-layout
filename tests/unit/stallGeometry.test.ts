@@ -8,7 +8,7 @@ import type { StallAngle } from '../../src/domain/types';
 import { containsConvexRing, polygonArea, signedArea } from '../../src/geo/polygon';
 import { EPS_M, rotate } from '../../src/geo/vec';
 import {
-  crossAisleWidth,
+  crossAisleSpec,
   mainAisleSpec,
   minAreaPerStall,
   stallDims,
@@ -108,8 +108,15 @@ describe('stallDims（仕様 §6）', () => {
     expect(stallDims('kei', 90, STANDARDS).P).toBeCloseTo(2.0, 9);
   });
 
-  it('横断車路の幅は 90° の両面通行の幅（DECISIONS Q1）', () => {
-    expect(crossAisleWidth(STANDARDS)).toBe(6.0);
+  it('横断車路：90° は両面通行 6.0m、角度付きは一方通行で主車路と同じ幅（M4 の確認）', () => {
+    expect(crossAisleSpec(90, STANDARDS)).toEqual({ widthM: 6.0, oneWay: false });
+    expect(crossAisleSpec(60, STANDARDS)).toEqual({ widthM: 4.5, oneWay: true });
+    expect(crossAisleSpec(45, STANDARDS)).toEqual({ widthM: 3.5, oneWay: true });
+    for (const a of [90, 60, 45] as const) {
+      expect(crossAisleSpec(a, STANDARDS).widthM).toBe(mainAisleSpec(a, STANDARDS).widthM);
+    }
+    const std = resolveStandards({ aisleWidth: { 60: { oneWay: 4.0 } } });
+    expect(crossAisleSpec(60, std).widthM).toBe(4.0);
   });
 });
 

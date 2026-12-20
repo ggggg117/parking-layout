@@ -15,7 +15,7 @@ import type {
 } from '../domain/types';
 import { computeBuildable, type Buildable } from '../layout/buildable';
 import { checkInputs } from '../layout/inputChecks';
-import { runCandidate, type CandidateLayout } from '../layout/pipeline';
+import { placeCandidate, type CandidateLayout } from '../layout/pipeline';
 import { useProjectStore } from '../store/projectStore';
 import { useUiStore } from '../store/uiStore';
 
@@ -94,7 +94,7 @@ let lastLayout: { deps: LayoutDeps; result: CandidateLayout } | null = null;
 function layoutFor(deps: LayoutDeps): CandidateLayout {
   if (lastLayout && lastLayout.deps.every((d, i) => d === deps[i])) return lastLayout.result;
   const [buildable, site, building, entrances, exclusions, feeCharged, std, params] = deps;
-  const result = runCandidate(
+  const result = placeCandidate(
     { site, building, entrances, exclusions, feeCharged },
     params,
     std,

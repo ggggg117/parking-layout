@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { STANDARDS } from '../../src/config/standards';
 import { add, rotate, sub, type Vec2 } from '../../src/geo/vec';
 import { computeBuildable } from '../../src/layout/buildable';
-import { runCandidate, type LayoutInput } from '../../src/layout/pipeline';
+import { placeCandidate, type LayoutInput } from '../../src/layout/pipeline';
 import { fixtureNames, loadFixture } from './fixtureLoader';
 
 const RECT = fixtureNames('rect_');
@@ -52,14 +52,14 @@ for (const name of RECT) {
       const label = `${c.id}：軸 ${p.axisDeg}°・${p.stallAngleDeg}°・横断車路 ${p.crossAisleMode} → ${c.expected.total} 台`;
 
       it(`${label}（仕様の基準：手計算 ±1）`, () => {
-        const { result, rejected } = runCandidate(fx.input, p, STANDARDS);
+        const { result, rejected } = placeCandidate(fx.input, p, STANDARDS);
         expect(Math.abs(result.metrics.total - c.expected.total)).toBeLessThanOrEqual(1);
         // 最後の確認（C1・横断車路との重なり）で落ちる区画はない
         expect(rejected).toBe(0);
       });
 
       it(`${label}（参考：手計算と完全に一致する）`, () => {
-        const { result } = runCandidate(fx.input, p, STANDARDS);
+        const { result } = placeCandidate(fx.input, p, STANDARDS);
         expect(result.metrics.total).toBe(c.expected.total);
         if (c.expected.parkingAreaM2 !== undefined) {
           // clipper の mm への丸めの分だけずれる
@@ -73,7 +73,7 @@ for (const name of RECT) {
     it('座標が大きくても同じ台数（10 万 m ずらす）', () => {
       const far = loadFixture(name, { x: -45_000.37, y: 98_000.81 });
       for (const c of fx.cases) {
-        expect(runCandidate(far.input, c.params, STANDARDS).result.metrics.total).toBe(
+        expect(placeCandidate(far.input, c.params, STANDARDS).result.metrics.total).toBe(
           c.expected.total,
         );
       }
@@ -86,7 +86,7 @@ for (const name of RECT) {
           const params = { ...c.params, axisDeg: (c.params.axisDeg + deg) % 180 };
           // 180° を超えて回した場合は、軸の向きが反転するので開始位置の基準（y の最小）が変わる。
           // ここでは 180° 未満の回転だけを確かめる
-          const got = runCandidate(rot, params, STANDARDS).result.metrics.total;
+          const got = placeCandidate(rot, params, STANDARDS).result.metrics.total;
           if (c.params.axisDeg + deg < 180) expect(got).toBe(c.expected.total);
         }
       }

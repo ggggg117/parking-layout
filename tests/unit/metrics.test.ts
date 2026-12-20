@@ -8,7 +8,7 @@ import { createSite } from '../../src/domain/project';
 import type { CandidateParams } from '../../src/domain/types';
 import { polygonArea, signedArea } from '../../src/geo/polygon';
 import { aisleRects } from '../../src/layout/metrics';
-import { runCandidate } from '../../src/layout/pipeline';
+import { placeCandidate } from '../../src/layout/pipeline';
 import { loadFixture } from './fixtureLoader';
 
 const P90 = (axisDeg: number, mode: CandidateParams['crossAisleMode']): CandidateParams => ({
@@ -39,7 +39,7 @@ describe('computeMetrics', () => {
   const fx = loadFixture('rect_30x50');
 
   it('rect_30x50・軸 0°・横断車路なし：72 台、駐車場 1,440㎡、1 台あたり 20.0㎡、占有率 0.96', () => {
-    const m = runCandidate(fx.input, P90(0, 'none'), STANDARDS).result.metrics;
+    const m = placeCandidate(fx.input, P90(0, 'none'), STANDARDS).result.metrics;
     expect(m.total).toBe(72);
     expect(m.standard).toBe(72);
     expect(m.kei).toBe(0);
@@ -56,7 +56,7 @@ describe('computeMetrics', () => {
   });
 
   it('片側の端の横断車路は、主車路と重なる部分を二重に数えない', () => {
-    const m = runCandidate(fx.input, P90(0, 'oneEnd'), STANDARDS).result.metrics;
+    const m = placeCandidate(fx.input, P90(0, 'oneEnd'), STANDARDS).result.metrics;
     // 区画 60 × 12.5 = 750、主車路 540、横断車路のうち列の部分 6 × (10 + 10) = 120
     expect(m.parkingAreaM2).toBeCloseTo(1410, 2);
     expect(m.m2PerStall).toBeCloseTo(23.5, 3);
@@ -64,7 +64,7 @@ describe('computeMetrics', () => {
 
   it('建物の面積（rect_40x60_cvs：18 × 13 = 234㎡）', () => {
     const cvs = loadFixture('rect_40x60_cvs');
-    const m = runCandidate(cvs.input, P90(0, 'none'), STANDARDS).result.metrics;
+    const m = placeCandidate(cvs.input, P90(0, 'none'), STANDARDS).result.metrics;
     expect(m.buildingAreaM2).toBeCloseTo(234, 9);
   });
 
@@ -78,7 +78,7 @@ describe('computeMetrics', () => {
         ),
       },
     };
-    const m = runCandidate(tiny, P90(0, 'none'), STANDARDS).result.metrics;
+    const m = placeCandidate(tiny, P90(0, 'none'), STANDARDS).result.metrics;
     expect(m.total).toBe(0);
     expect(m.m2PerStall).toBe(0);
     expect(m.parkingAreaM2).toBe(0);
@@ -89,9 +89,9 @@ describe('集計から出す警告', () => {
   const fx = loadFixture('rect_30x50');
 
   it('区画＋車路が 500㎡ 以上なら技術的基準の警告。有料なら届出の警告も', () => {
-    const free = runCandidate(fx.input, P90(0, 'none'), STANDARDS).result.warnings;
+    const free = placeCandidate(fx.input, P90(0, 'none'), STANDARDS).result.warnings;
     expect(free.map((w) => w.code)).toEqual(['PARKING_ACT_TECH_STANDARD']);
-    const paid = runCandidate({ ...fx.input, feeCharged: true }, P90(0, 'none'), STANDARDS).result
+    const paid = placeCandidate({ ...fx.input, feeCharged: true }, P90(0, 'none'), STANDARDS).result
       .warnings;
     expect(paid.map((w) => w.code)).toEqual([
       'PARKING_ACT_TECH_STANDARD',
@@ -101,13 +101,14 @@ describe('集計から出す警告', () => {
 
   it('500㎡ 未満なら駐車場法の警告を出さない（しきい値は STANDARDS から取る）', () => {
     const std = resolveStandards({ parkingAct: { thresholdM2: 1500 } });
-    const w = runCandidate({ ...fx.input, feeCharged: true }, P90(0, 'none'), std).result.warnings;
+    const w = placeCandidate({ ...fx.input, feeCharged: true }, P90(0, 'none'), std).result
+      .warnings;
     expect(w).toEqual([]);
   });
 
   it('車路の幅を法定の最小値より狭くすると警告する', () => {
     const std = resolveStandards({ aisleWidth: { 90: { twoWay: 5.0 } } });
-    const w = runCandidate(fx.input, P90(0, 'none'), std).result.warnings;
+    const w = placeCandidate(fx.input, P90(0, 'none'), std).result.warnings;
     const narrow = w.find((x) => x.code === 'AISLE_BELOW_LEGAL_MIN');
     expect(narrow?.message).toContain('両面通行 5.5 m');
     expect(narrow?.targetIds?.length).toBeGreaterThan(0);

@@ -66,9 +66,18 @@ export function mainAisleSpec(
   return { widthM: std.aisleWidth[angleDeg].oneWay, oneWay: true };
 }
 
-/** 横断車路の幅（DECISIONS Q1：両面通行。幅は 90° の両面通行の車路と同じ） */
-export function crossAisleWidth(std: Standards): number {
-  return std.aisleWidth[90].twoWay;
+/**
+ * 横断車路の幅と通行方式（DECISIONS Q1、M3 の確認）。
+ *   - 90° の案（主車路が両面通行）：両面通行。幅は aisleWidth[90].twoWay
+ *   - 角度付きの案（主車路が一方通行で交互の向き）：横断車路は一方通行のループの一部なので、
+ *     一方通行。幅は主車路と同じ aisleWidth[θ].oneWay（M4 の確認。θ は駐車角度）
+ */
+export function crossAisleSpec(
+  angleDeg: StallAngle,
+  std: Standards,
+): { widthM: number; oneWay: boolean } {
+  if (angleDeg === 90) return { widthM: std.aisleWidth[90].twoWay, oneWay: false };
+  return { widthM: std.aisleWidth[angleDeg].oneWay, oneWay: true };
 }
 
 /** 1 台あたりの理論最小面積 P × (D + 車路の幅 / 2)（枝刈りの上限の計算に使う。設計書 §5.4） */

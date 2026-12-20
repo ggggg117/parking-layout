@@ -48,22 +48,22 @@
     {
       "id": "1-7",
       "params": { "axisDeg": 0, "offsetM": 0, "stallAngleDeg": 60, "crossAisleMode": "both" },
-      "expected": { "total": 38, "parkingAreaM2": 1284.97 }
+      "expected": { "total": 42, "parkingAreaM2": 1282.44 }
     },
     {
       "id": "1-8",
       "params": { "axisDeg": 0, "offsetM": 0, "stallAngleDeg": 45, "crossAisleMode": "both" },
-      "expected": { "total": 24 }
+      "expected": { "total": 32, "parkingAreaM2": 1063.49 }
     },
     {
       "id": "1-9",
       "params": { "axisDeg": 90, "offsetM": 0, "stallAngleDeg": 60, "crossAisleMode": "both" },
-      "expected": { "total": 44 }
+      "expected": { "total": 45 }
     },
     {
       "id": "1-10",
       "params": { "axisDeg": 90, "offsetM": 0, "stallAngleDeg": 45, "crossAisleMode": "both" },
-      "expected": { "total": 42 }
+      "expected": { "total": 44 }
     }
   ]
 }
