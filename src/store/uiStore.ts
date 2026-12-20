@@ -37,6 +37,8 @@ export interface UiState {
   mapCenter: LngLat;
   /** 区画をタップするたびに選択に足す／外す（スマートフォンでの複数選択） */
   multiSelect: boolean;
+  /** 地図を敷地へ寄せる要求（プロジェクトを開いたとき。増えるたびに寄せる） */
+  fitSeq: number;
   setBasemap: (b: Basemap) => void;
   setDrawMode: (m: DrawMode) => void;
   setDrawTarget: (t: DrawTarget) => void;
@@ -50,6 +52,7 @@ export interface UiState {
   setNotice: (msg: string | null) => void;
   setMapCenter: (c: LngLat) => void;
   setMultiSelect: (v: boolean) => void;
+  requestFit: () => void;
 }
 
 export const useUiStore = create<UiState>()((set) => ({
@@ -66,6 +69,7 @@ export const useUiStore = create<UiState>()((set) => ({
   notice: null,
   mapCenter: [139.7671, 35.6812],
   multiSelect: false,
+  fitSeq: 0,
   setBasemap: (basemap) => set({ basemap }),
   setDrawMode: (drawMode) => set({ drawMode }),
   setDrawTarget: (drawTarget) => set({ drawTarget }),
@@ -79,4 +83,5 @@ export const useUiStore = create<UiState>()((set) => ({
   setNotice: (notice) => set({ notice }),
   setMapCenter: (mapCenter) => set({ mapCenter }),
   setMultiSelect: (multiSelect) => set({ multiSelect }),
+  requestFit: () => set((s) => ({ fitSeq: s.fitSeq + 1 })),
 }));

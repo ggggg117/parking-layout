@@ -5,34 +5,32 @@
  * 地図の表示と集計がその案に切り替わる。計算中は前の案を薄く表示し続ける（仕様 8）。
  */
 
-import type { CrossAisleMode, LayoutResult, StallAngle, Warning } from '../domain/types';
+import type { LayoutResult, StallAngle } from '../domain/types';
 import { EXCLUSION_CAUSES, EXCLUSION_CAUSE_LABEL } from '../layout/exclusion';
-import { mainAisleSpec, stallDims } from '../layout/stallGeometry';
 import { useProjectStore } from '../store/projectStore';
 import { useResultStore, type SearchStats } from '../store/resultStore';
 import { useUiStore } from '../store/uiStore';
 import { useStandards } from './derived';
 import { useEffectivePlan, useEffectivePlans } from './effectivePlans';
-import { formatArea, formatLength } from './format';
+import { formatArea } from './format';
+import { CROSS_LABEL, SEVERITY_LABEL, summaryRows, type SummaryKey } from '../export/summary';
 import { cancelSearch, runSearchNow } from './useAutoSearch';
 
-const SEVERITY_LABEL: Record<Warning['severity'], string> = {
-  info: '情報',
-  warn: '注意',
-  error: 'エラー',
-};
-
-const CROSS_LABEL: Record<CrossAisleMode, string> = {
-  none: 'なし',
-  oneEnd: '片側の端',
-  both: '両端',
+/** 集計表の行の data-testid（E2E） */
+const SUMMARY_TEST_IDS: Partial<Record<SummaryKey, string>> = {
+  breakdown: 'layout-breakdown',
+  parkingArea: 'layout-parking-area',
+  m2PerStall: 'layout-m2-per-stall',
+  coverage: 'layout-coverage',
+  aisles: 'layout-aisles',
+  deadEnds: 'layout-dead-ends',
+  walk: 'layout-walk',
 };
 
 const PHASE_LABEL = { coarse: '粗い探索', refine: '細かい探索', full: '動線の検証と評価' } as const;
 
 const ANGLES: readonly StallAngle[] = [90, 60, 45];
 
-const pct = new Intl.NumberFormat('ja-JP', { style: 'percent', maximumFractionDigits: 1 });
 const int = new Intl.NumberFormat('ja-JP');
 const sec = new Intl.NumberFormat('ja-JP', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
@@ -297,83 +295,30 @@ export function SummaryPanel() {
     );
   }
 
-  const m = plan.metrics;
-  const angled = plan.stallAngleDeg !== 90;
-  const dims = stallDims('standard', plan.stallAngleDeg, std);
-  const aisle = mainAisleSpec(plan.stallAngleDeg, std);
-  const mains = plan.aisles.filter((a) => a.kind === 'main').length;
-  const crosses = plan.aisles.filter((a) => a.kind === 'cross').length;
-
+  const rows = summaryRows(plan, std, building !== null);
   return (
     <section className="panel-section" aria-labelledby="summary-heading">
       <h2 id="summary-heading">4. 集計</h2>
       <div className="block" data-testid="metrics-panel">
         <table className="grid metrics" data-testid="metrics-table">
           <tbody>
-            <tr>
-              <th>総台数</th>
-              <td>
-                <strong data-testid="layout-total">{int.format(m.total)}</strong> 台
-              </td>
-            </tr>
-            <tr>
-              <th>内訳</th>
-              <td data-testid="layout-breakdown">
-                標準 {m.standard}・軽 {m.kei}・車いす使用者用 {m.accessible}
-              </td>
-            </tr>
-            <tr>
-              <th>敷地の面積</th>
-              <td>{formatArea(m.siteAreaM2)}</td>
-            </tr>
-            <tr>
-              <th>建物の面積</th>
-              <td>{formatArea(m.buildingAreaM2)}</td>
-            </tr>
-            <tr>
-              <th>駐車場の面積（区画＋車路）</th>
-              <td data-testid="layout-parking-area">{formatArea(m.parkingAreaM2)}</td>
-            </tr>
-            <tr>
-              <th>1 台あたりの面積</th>
-              <td data-testid="layout-m2-per-stall">
-                {m.total > 0 ? formatArea(m.m2PerStall) : '—'}
-              </td>
-            </tr>
-            <tr>
-              <th>駐車場の占有率（駐車場 ÷ 敷地）</th>
-              <td data-testid="layout-coverage">{pct.format(m.coverageRatio)}</td>
-            </tr>
-            <tr>
-              <th>車路</th>
-              <td data-testid="layout-aisles">
-                主車路 {mains} 本（幅 {formatLength(aisle.widthM)}・
-                {aisle.oneWay ? '一方通行' : '両面通行'}）・横断車路 {crosses} 本・出入口からの通路{' '}
-                {plan.connectors.length} 本
-              </td>
-            </tr>
-            <tr>
-              <th>区画の寸法</th>
-              <td className="small">
-                奥行き {formatLength(dims.D)}・ピッチ {formatLength(dims.P)}
-                {angled ? `・列の端の張り出し ${formatLength(dims.shear)}` : ''}
-              </td>
-            </tr>
-            <tr>
-              <th>行き止まり</th>
-              <td data-testid="layout-dead-ends">
-                {m.deadEndCount} か所
-                {plan.turnarounds.length > 0
-                  ? `（転回スペース ${plan.turnarounds.length} か所）`
-                  : ''}
-              </td>
-            </tr>
-            <tr>
-              <th>建物の入口までの歩行距離（最大）</th>
-              <td data-testid="layout-walk">
-                {building && m.total > 0 ? formatLength(m.maxWalkToEntranceM) : '—'}
-              </td>
-            </tr>
+            {rows.map((r) => (
+              <tr key={r.key}>
+                <th>{r.label}</th>
+                {r.key === 'total' ? (
+                  <td>
+                    <strong data-testid="layout-total">{r.value}</strong> 台
+                  </td>
+                ) : (
+                  <td
+                    data-testid={SUMMARY_TEST_IDS[r.key]}
+                    className={r.key === 'stallDims' ? 'small' : undefined}
+                  >
+                    {r.value}
+                  </td>
+                )}
+              </tr>
+            ))}
           </tbody>
         </table>
         {plan.warnings.length > 0 && (

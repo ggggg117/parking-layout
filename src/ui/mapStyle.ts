@@ -5,8 +5,10 @@
 
 import type { StyleSpecification } from 'maplibre-gl';
 
-export const GSI_ATTRIBUTION =
-  '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル（国土地理院）</a>';
+/** 出典の文字（PNG の出力にも入れる） */
+export const GSI_ATTRIBUTION_TEXT = '地理院タイル（国土地理院）';
+
+export const GSI_ATTRIBUTION = `<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">${GSI_ATTRIBUTION_TEXT}</a>`;
 
 export const GSI_STD_TILES = 'https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png';
 export const GSI_PHOTO_TILES = 'https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg';

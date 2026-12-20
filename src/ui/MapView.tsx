@@ -63,6 +63,7 @@ import {
   type EdgeSpan,
 } from './edgeLabelPlacement';
 import { signedArea } from '../geo/polygon';
+import { registerMap } from './mapRegistry';
 
 /** 回転のハンドルを置く、建物の正面からの距離 [m]（画面の操作用。基準値ではない） */
 const ROTATE_HANDLE_MIN_M = 5;
@@ -163,6 +164,22 @@ function polygonToLngLat(p: PolygonM, zone: PlaneZone): LngLat[][] {
 
 function ringsToLngLat(rings: Ring[], zone: PlaneZone): LngLat[][] {
   return rings.map((r) => ringToLngLat(r, zone));
+}
+
+/** 地図を点の範囲へ寄せる。下は、案を表示したときの編集のツールバー（地図の下の中央）の分を空ける */
+function fitToLngLats(map: maplibregl.Map, lngLats: readonly LngLat[], animate = true): void {
+  const b = new maplibregl.LngLatBounds();
+  for (const p of lngLats) b.extend(p);
+  map.fitBounds(b, {
+    padding: {
+      top: UI.fitPaddingPx,
+      left: UI.fitPaddingPx,
+      right: UI.fitPaddingPx,
+      bottom: UI.fitPaddingPx + UI.fitToolbarPx,
+    },
+    maxZoom: 19,
+    animate,
+  });
 }
 
 function makeHandleEl(className: string, title: string, text = ''): HTMLDivElement {
@@ -349,9 +366,11 @@ export function MapView() {
     window.addEventListener('keydown', onKey);
 
     setMap(m);
+    registerMap(m);
     const entranceMarkers = entranceMarkersRef.current;
     return () => {
       window.removeEventListener('keydown', onKey);
+      registerMap(null);
       registerSiteDraw(null);
       controllerRef.current?.destroy();
       controllerRef.current = null;
@@ -430,21 +449,18 @@ export function MapView() {
       const sw = map.project(b.getSouthWest());
       const ne = map.project(b.getNorthEast());
       const tooSmall = Math.max(Math.abs(ne.x - sw.x), Math.abs(ne.y - sw.y)) < FIT_MIN_PX;
-      if (!map.getBounds().contains(b.getCenter()) || tooSmall) {
-        map.fitBounds(b, {
-          // 下は、案を表示したときの編集のツールバー（地図の下の中央）の分を空ける
-          padding: {
-            top: UI.fitPaddingPx,
-            left: UI.fitPaddingPx,
-            right: UI.fitPaddingPx,
-            bottom: UI.fitPaddingPx + UI.fitToolbarPx,
-          },
-          maxZoom: 19,
-        });
-      }
+      if (!map.getBounds().contains(b.getCenter()) || tooSmall) fitToLngLats(map, siteLngLats);
     }
     prevHadSite.current = true;
   }, [map, siteLngLats, drawMode]);
+
+  // プロジェクトを開いたら、敷地へ寄せる
+  const fitSeq = useUiStore((s) => s.fitSeq);
+  useEffect(() => {
+    if (!map || fitSeq === 0) return;
+    const s = useProjectStore.getState().project.site;
+    if (s) fitToLngLats(map, ringToLngLat(s.boundary.outer, s.epsgZone), false);
+  }, [map, fitSeq]);
 
   // ラベル（作図中は作図中の形、それ以外は敷地）
   useEffect(() => {
