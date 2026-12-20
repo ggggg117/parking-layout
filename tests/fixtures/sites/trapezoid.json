@@ -1,0 +1,25 @@
+{
+  "epsgZone": 9,
+  "origin": [1000, 2000],
+  "setbackM": 0,
+  "building": null,
+  "exclusions": [],
+  "cases": [],
+  "name": "trapezoid",
+  "summary": "等脚台形（下底 60m・上底 36m・高さ 32m、1,536㎡）を 17° 回したもの、建物なし。下底（最長辺、道路）の中央に出入口 1 か所",
+  "outer": [
+    [0.0, 0.0],
+    [57.378, 17.542],
+    [36.547, 44.636],
+    [2.12, 34.11]
+  ],
+  "roadEdges": [0],
+  "entrances": [
+    {
+      "edgeIndex": 0,
+      "t": 0.5,
+      "widthM": 6,
+      "kind": "both"
+    }
+  ]
+}

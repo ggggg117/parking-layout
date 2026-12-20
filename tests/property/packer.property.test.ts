@@ -21,7 +21,7 @@ import { EPS_GEOM_M, EPS_M, distance, type Vec2 } from '../../src/geo/vec';
 import { computeBuildable } from '../../src/layout/buildable';
 import { aisleRects } from '../../src/layout/metrics';
 import { packIsland } from '../../src/layout/packer';
-import { layoutPivot, runCandidate } from '../../src/layout/pipeline';
+import { layoutPivot, placeCandidate } from '../../src/layout/pipeline';
 import { buildingArb, exclusionsArb, setbackArb, siteRing } from './generators';
 
 const std = resolveStandards();
@@ -81,7 +81,7 @@ describe('1 つの候補での配置の性質', () => {
           ];
           const input = { site, building, entrances, exclusions, feeCharged: false };
           const buildable = computeBuildable(input, std);
-          const { result, rejected } = runCandidate(input, params, std, buildable);
+          const { result, rejected } = placeCandidate(input, params, std, buildable);
 
           // 5. 最後の確認で落ちる区画がない。島ごとに、動的計画法の台数 ＝ 置いた台数
           expect(rejected).toBe(0);

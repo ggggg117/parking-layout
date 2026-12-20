@@ -1,0 +1,24 @@
+/**
+ * ベンチマーク用の worker_threads（ブラウザの src/compute/worker.ts と同じ処理）。
+ */
+
+import { parentPort, workerData } from 'node:worker_threads';
+import { STANDARDS } from '../src/config/standards';
+import type { CandidateParams } from '../src/domain/types';
+import { createEvalContext } from '../src/layout/evaluate';
+import { evaluateFastBatch, evaluateFullBatch } from '../src/layout/localEvaluator';
+import type { LayoutInput } from '../src/layout/pipeline';
+
+interface Req {
+  id: number;
+  kind: 'fast' | 'full';
+  batch: CandidateParams[];
+}
+
+const ctx = createEvalContext(workerData as LayoutInput, STANDARDS);
+
+parentPort?.on('message', (req: Req) => {
+  const result =
+    req.kind === 'fast' ? evaluateFastBatch(ctx, req.batch) : evaluateFullBatch(ctx, req.batch);
+  parentPort?.postMessage({ id: req.id, result });
+});

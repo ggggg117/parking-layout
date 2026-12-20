@@ -25,6 +25,11 @@ export interface FixtureCase {
   expected: { total: number; parkingAreaM2?: number };
 }
 
+/** M4 の期待値：手計算の最良案（コネクタ・行き止まり・車いす使用者用区画を含む完全評価の台数） */
+export interface FixtureSearch {
+  handBest: { params: CandidateParams; total: number };
+}
+
 interface FixtureFile {
   name: string;
   summary: string;
@@ -44,6 +49,7 @@ interface FixtureFile {
   entrances: Array<Omit<Entrance, 'id'>>;
   exclusions: XY[][];
   buildableAreaM2?: number;
+  search?: FixtureSearch;
   cases: FixtureCase[];
 }
 
@@ -52,6 +58,7 @@ export interface Fixture {
   summary: string;
   input: LayoutInput;
   buildableAreaM2?: number;
+  search?: FixtureSearch;
   cases: FixtureCase[];
 }
 
@@ -83,6 +90,7 @@ export function loadFixture(name: string, shift: Vec2 = { x: 0, y: 0 }): Fixture
     summary: raw.summary,
     input: { site, building, entrances, exclusions, feeCharged: false },
     ...(raw.buildableAreaM2 !== undefined ? { buildableAreaM2: raw.buildableAreaM2 } : {}),
+    ...(raw.search ? { search: raw.search } : {}),
     cases: raw.cases,
   };
 }

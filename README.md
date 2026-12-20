@@ -3,7 +3,7 @@
 店舗用地の駐車場レイアウトを自動で設計する Web アプリ（開発中）。
 
 - 公開版：https://ggggg117.github.io/parking-layout/ （main を GitHub Actions でビルドして GitHub Pages に公開）
-- 進み具合：M3（1 つの角度での配置と集計）まで
+- 進み具合：M4（探索・動線の検証・車いす使用者用区画・評価・上位 3 案）まで
 
 本ツールの結果は参考値です。最終確認は設計者が行ってください。
 
@@ -16,6 +16,7 @@ npm ci
 npm run dev                # http://localhost:5173
 
 npm test                   # 単体テスト（Vitest）
+npm run bench              # 探索の速さ（仕様 10.3：1,000㎡ で 3 秒、5,000㎡ で 10 秒以内）
 npx playwright install chromium   # 初回だけ
 npm run test:e2e           # E2E（開発サーバーに対して）
 npm run test:e2e:preview   # E2E（ビルド結果に対して）
@@ -37,6 +38,8 @@ npm run format:check
 | `docs/M1_report.md`        | M1 の完了報告                                        |
 | `docs/M2_report.md`        | M2 の完了報告                                        |
 | `docs/M3_report.md`        | M3 の完了報告                                        |
+| `docs/M4_report.md`        | M4 の完了報告                                        |
+| `tests/fixtures/README.md` | 固定ケースの手計算                                   |
 
 ## 出典
 

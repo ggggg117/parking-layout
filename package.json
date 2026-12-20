@@ -19,10 +19,12 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test --trace off",
     "test:e2e:preview": "E2E_TARGET=preview playwright test --trace off",
-    "gen:projection-ref": "python3 scripts/gen_projection_ref.py > tests/fixtures/projection_ref.json"
+    "gen:projection-ref": "python3 scripts/gen_projection_ref.py > tests/fixtures/projection_ref.json",
+    "bench": "node --import ./bench/register.mjs bench/run.ts"
   },
   "dependencies": {
     "clipper2-ts": "3.0.1",
+    "comlink": "4.4.2",
     "immer": "^11.2.15",
     "maplibre-gl": "^6.23.0",
     "proj4": "^2.23.0",

@@ -1,0 +1,30 @@
+{
+  "epsgZone": 9,
+  "origin": [1000, 2000],
+  "setbackM": 0,
+  "building": null,
+  "exclusions": [],
+  "cases": [],
+  "name": "flag_lot",
+  "summary": "旗竿地：幅 4m × 長さ 20m の竿（南の道路に接する）と、その奥の 30×30m の本体、建物なし。出入口は竿の先（道路の辺 4m）に 1 か所（幅 6m の指定は辺の長さ 4m まで狭まる）",
+  "outer": [
+    [13, 0],
+    [17, 0],
+    [17, 20],
+    [30, 20],
+    [30, 50],
+    [0, 50],
+    [0, 20],
+    [13, 20]
+  ],
+  "roadEdges": [0],
+  "entrances": [
+    {
+      "edgeIndex": 0,
+      "t": 0.5,
+      "widthM": 6,
+      "kind": "both"
+    }
+  ],
+  "buildableAreaM2": 980
+}

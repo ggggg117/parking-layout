@@ -15,8 +15,9 @@
  * 端に置く。横断車路で減る台数（2 本の車路の間の列の分）も動的計画法の中で数えるので、
  * 横断車路のモードごとに最適な並べ方を選ぶ。
  *
- * 角度付きの区画（一方通行）：主車路の向きを y の順に交互（+x, −x, …）にする。区画は進行方向へ
- * 傾ける（奥の辺が進行方向へ D·cotθ ずれる）。
+ * 角度付きの区画（一方通行）：主車路の向きを y の順に交互（firstDir, −firstDir, …）にする。
+ * 区画は進行方向へ傾ける（奥の辺が進行方向へ D·cotθ ずれる）。横断車路は一方通行のループの一部で、
+ * 下の車路の下流側の端では上へ、上流側の端では下へ向かう（M4 の確認）。
  */
 
 import type { CrossAisleMode, PolygonM, Ring } from '../domain/types';
@@ -51,6 +52,14 @@ export interface StripPlanInput {
   crossMode: CrossAisleMode;
   /** 出入口の位置（列の座標系の x の平均）。片側の端の横断車路を、こちらに近い端に置く */
   entranceX: number | null;
+  /** いちばん下の主車路の進行方向（一方通行の向きを反転して再試行するときは −1）。既定は 1 */
+  firstDir?: AisleDir;
+}
+
+/** 横断車路の帯と、主車路の区間のどちらの端にあるか */
+export interface CrossBand {
+  ring: Ring;
+  side: 'start' | 'end';
 }
 
 export interface AisleStrip {
@@ -104,7 +113,9 @@ export interface StripContext {
   rowFree(row: RowSpec, obstacles?: readonly Ring[]): Interval[];
   rowValue(row: RowSpec, obstacles?: readonly Ring[]): number;
   /** 下の主車路（ya = lowerYa）と上の主車路（ya = upperYa）をつなぐ横断車路の帯 */
-  crossBands(lowerYa: number, upperYa: number): Ring[];
+  crossBands(lowerYa: number, upperYa: number): CrossBand[];
+  /** crossBands の帯の形だけ（障害物として使う） */
+  crossRings(lowerYa: number, upperYa: number): Ring[];
 }
 
 const key = (y: number): number => Math.round(y * 1e6);
@@ -126,7 +137,8 @@ export function createStripContext(input: StripPlanInput): StripContext {
   const { polys, D, a, P, cot, crossWidth: w, crossMode, entranceX } = input;
   const aisleMemo = new Map<number, Interval[]>();
   const rowMemo = new Map<string, number>();
-  const crossMemo = new Map<string, Ring[]>();
+  const crossMemo = new Map<string, CrossBand[]>();
+  const crossRingMemo = new Map<string, Ring[]>();
 
   const aisleFree = (ya: number): Interval[] => {
     const k = key(ya);
@@ -165,7 +177,7 @@ export function createStripContext(input: StripPlanInput): StripContext {
     return v;
   };
 
-  const crossBands = (lowerYa: number, upperYa: number): Ring[] => {
+  const crossBands = (lowerYa: number, upperYa: number): CrossBand[] => {
     if (crossMode === 'none') return [];
     const mk = `${key(lowerYa)}|${key(upperYa)}`;
     const cached = crossMemo.get(mk);
@@ -187,7 +199,7 @@ export function createStripContext(input: StripPlanInput): StripContext {
       if (list) list.push(c);
       else groups.set(g, [c]);
     }
-    const out: Ring[] = [];
+    const out: CrossBand[] = [];
     for (const list of groups.values()) {
       const first = list[0] as Interval;
       const last = list[list.length - 1] as Interval;
@@ -195,23 +207,39 @@ export function createStripContext(input: StripPlanInput): StripContext {
       const end: Interval = [last[1] - w, last[1]];
       if (crossMode === 'oneEnd') {
         let pick = start;
+        let side: CrossBand['side'] = 'start';
         if (entranceX !== null) {
           const ds = Math.abs(entranceX - (start[0] + start[1]) / 2);
           const de = Math.abs(entranceX - (end[0] + end[1]) / 2);
-          if (de < ds - EPS_M) pick = end;
+          if (de < ds - EPS_M) {
+            pick = end;
+            side = 'end';
+          }
         }
-        out.push(rect(pick[0], pick[1], y1, y2));
+        out.push({ ring: rect(pick[0], pick[1], y1, y2), side });
       } else {
-        out.push(rect(start[0], start[1], y1, y2));
+        out.push({ ring: rect(start[0], start[1], y1, y2), side: 'start' });
         // 2 本の間隔が横断車路の幅以上ある場合だけ、反対側の端にも置く（設計書 §5.6）
-        if (end[0] - start[1] >= w - EPS_M) out.push(rect(end[0], end[1], y1, y2));
+        if (end[0] - start[1] >= w - EPS_M) {
+          out.push({ ring: rect(end[0], end[1], y1, y2), side: 'end' });
+        }
       }
     }
     crossMemo.set(mk, out);
     return out;
   };
 
-  return { input, aisleFree, rowBand, rowFree, rowValue, crossBands };
+  const crossRings = (lowerYa: number, upperYa: number): Ring[] => {
+    const mk = `${key(lowerYa)}|${key(upperYa)}`;
+    let v = crossRingMemo.get(mk);
+    if (!v) {
+      v = crossBands(lowerYa, upperYa).map((b) => b.ring);
+      crossRingMemo.set(mk, v);
+    }
+    return v;
+  };
+
+  return { input, aisleFree, rowBand, rowFree, rowValue, crossBands, crossRings };
 }
 
 // ---------------------------------------------------------------------------
@@ -247,13 +275,14 @@ function plus(v: Value, stalls: number, aisles: number, rows: number): Value {
 }
 
 const nextK = (k: K): K => (k === 1 ? 2 : 1);
-/** 次に置く主車路の進行方向（下から交互に +1, −1, …） */
-const nextDir = (k: K): AisleDir => (k === 1 ? -1 : 1);
-/** 最後に置いた主車路の進行方向 */
-const lastDir = (k: K): AisleDir => (k === 1 ? 1 : -1);
 
 export function planStrips(ctx: StripContext): StripPlan {
   const { y0, yMax, D, a } = ctx.input;
+  const f: AisleDir = ctx.input.firstDir ?? 1;
+  /** 次に置く主車路の進行方向（下から交互に f, −f, …） */
+  const nextDir = (k: K): AisleDir => (k === 1 ? -f : f) as AisleDir;
+  /** 最後に置いた主車路の進行方向 */
+  const lastDir = (k: K): AisleDir => (k === 1 ? f : -f) as AisleDir;
   const memo = new Map<string, Memo | null>();
   const fits = (y: number): boolean => y <= yMax + EPS_M;
 
@@ -268,7 +297,7 @@ export function planStrips(ctx: StripContext): StripPlan {
             { ya: y - D, face: 'above', dir: nextDir(k) },
           ];
     const lowerYa = (s === 'F' ? y - D : y - 2 * D) - a;
-    const bands = ctx.crossBands(lowerYa, y);
+    const bands = ctx.crossRings(lowerYa, y);
     if (bands.length === 0) return 0;
     let loss = 0;
     for (const r of rows) loss += ctx.rowValue(r) - ctx.rowValue(r, bands);

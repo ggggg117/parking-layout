@@ -1,7 +1,7 @@
 /**
- * 地図の重ね表示（MapLibre の GeoJSON レイヤー）：配置可能領域、配置（区画・車路・一方通行の矢印）、
- * セットバックの線、建物と歩行帯、建物の入口、敷地の出入口の開口。React には依存しない。
- * 座標は経緯度で受け取る。
+ * 地図の重ね表示（MapLibre の GeoJSON レイヤー）：配置可能領域、配置（区画・車路・コネクタ・一方通行の
+ * 矢印・転回スペース・隅切り）、セットバックの線、建物と歩行帯、建物の入口、敷地の出入口の開口。
+ * React には依存しない。座標は経緯度で受け取る。
  *
  * Terra Draw のレイヤー（td-polygon など）より下に置き、敷地の頂点の操作を妨げないようにする。
  */
@@ -28,7 +28,7 @@ export interface OverlayData {
   /** 出入口の開口（線分）と種類 */
   entrances: Array<{ id: string; line: [LngLat, LngLat]; kind: 'in' | 'out' | 'both' }>;
   showBuildable: boolean;
-  /** 1 つの候補の配置（M3）。表示しないときは null */
+  /** 選んだ案の配置（M4）。表示しないときは null */
   layout: LayoutOverlay | null;
 }
 
@@ -36,6 +36,12 @@ export interface LayoutOverlay {
   stalls: PolygonCoords[];
   aisles: Array<{ coords: PolygonCoords; kind: 'main' | 'cross' | 'connector' }>;
   arrows: PolygonCoords[];
+  /** 行き止まりの転回スペース */
+  turnarounds: PolygonCoords[];
+  /** 回転のための隅切り（扇形） */
+  cornerCuts: PolygonCoords[];
+  /** 不透明度の倍率（計算中・古い結果は薄くする） */
+  opacity: number;
 }
 
 export const OVERLAY_COLORS = {
@@ -49,7 +55,10 @@ export const OVERLAY_COLORS = {
   stall: '#0c8599',
   aisle: '#868e96',
   crossAisle: '#5c677d',
+  connector: '#7048e8',
   arrow: '#2f9e44',
+  turnaround: '#f08c00',
+  cornerCut: '#e03131',
 } as const;
 
 /** 建物のレイヤーの id（ドラッグの判定に使う） */
@@ -67,6 +76,8 @@ const SOURCES = [
   'pl-aisles',
   'pl-stalls',
   'pl-arrows',
+  'pl-turnarounds',
+  'pl-cuts',
 ] as const;
 
 type SourceId = (typeof SOURCES)[number];
@@ -89,7 +100,19 @@ function polygonFeatures(polys: PolygonCoords[]): GeoJSON.FeatureCollection {
 
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
 
+/** 配置のレイヤーと、不透明度の基準値（薄く表示するときは倍率を掛ける） */
+const LAYOUT_OPACITY: ReadonlyArray<[string, 'fill-opacity' | 'line-opacity', number]> = [
+  ['pl-aisles-fill', 'fill-opacity', 0.35],
+  ['pl-turnarounds-fill', 'fill-opacity', 0.35],
+  ['pl-stalls-fill', 'fill-opacity', 0.22],
+  ['pl-stalls-line', 'line-opacity', 1],
+  ['pl-arrows-fill', 'fill-opacity', 0.9],
+  ['pl-cuts-line', 'line-opacity', 1],
+];
+
 export class OverlayLayers {
+  private layoutOpacity = 1;
+
   constructor(private readonly map: MapLibreMap) {
     for (const id of SOURCES) map.addSource(id, { type: 'geojson', data: EMPTY });
     const before = map.getLayer('td-polygon') ? 'td-polygon' : undefined;
@@ -114,7 +137,7 @@ export class OverlayLayers {
       source: 'pl-fragments',
       paint: { 'fill-color': OVERLAY_COLORS.fragment, 'fill-opacity': 0.35 },
     });
-    // 配置（M3）：車路 → 区画 → 矢印の順に重ねる
+    // 配置：車路 → 転回スペース → 区画 → 矢印 → 隅切りの順に重ねる
     add({
       id: 'pl-aisles-fill',
       type: 'fill',
@@ -125,10 +148,18 @@ export class OverlayLayers {
           ['get', 'kind'],
           'cross',
           OVERLAY_COLORS.crossAisle,
+          'connector',
+          OVERLAY_COLORS.connector,
           OVERLAY_COLORS.aisle,
         ],
         'fill-opacity': 0.35,
       },
+    });
+    add({
+      id: 'pl-turnarounds-fill',
+      type: 'fill',
+      source: 'pl-turnarounds',
+      paint: { 'fill-color': OVERLAY_COLORS.turnaround, 'fill-opacity': 0.35 },
     });
     add({
       id: 'pl-stalls-fill',
@@ -147,6 +178,16 @@ export class OverlayLayers {
       type: 'fill',
       source: 'pl-arrows',
       paint: { 'fill-color': OVERLAY_COLORS.arrow, 'fill-opacity': 0.9 },
+    });
+    add({
+      id: 'pl-cuts-line',
+      type: 'line',
+      source: 'pl-cuts',
+      paint: {
+        'line-color': OVERLAY_COLORS.cornerCut,
+        'line-width': 1.5,
+        'line-dasharray': [2, 1.5],
+      },
     });
     add({
       id: 'pl-setback-line',
@@ -237,6 +278,15 @@ export class OverlayLayers {
     this.setData('pl-setback', polygonFeatures(d.setback));
     this.setData('pl-stalls', polygonFeatures(d.layout?.stalls ?? []));
     this.setData('pl-arrows', polygonFeatures(d.layout?.arrows ?? []));
+    this.setData('pl-turnarounds', polygonFeatures(d.layout?.turnarounds ?? []));
+    this.setData('pl-cuts', polygonFeatures(d.layout?.cornerCuts ?? []));
+    const op = d.layout?.opacity ?? 1;
+    if (op !== this.layoutOpacity) {
+      this.layoutOpacity = op;
+      for (const [id, prop, base] of LAYOUT_OPACITY) {
+        this.map.setPaintProperty(id, prop, base * op);
+      }
+    }
     this.setData('pl-aisles', {
       type: 'FeatureCollection',
       features: (d.layout?.aisles ?? []).map((a) => ({

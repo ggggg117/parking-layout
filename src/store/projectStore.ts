@@ -8,7 +8,7 @@
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import { createEmptyProject, createSite, type Project } from '../domain/project';
-import type { Building, Entrance, Exclusion, PlaneZone, Ring } from '../domain/types';
+import type { Building, Entrance, Exclusion, PlaneZone, Ring, StallAngle } from '../domain/types';
 import { reprojectBuilding } from '../domain/building';
 import { remapSiteRefs } from '../domain/siteEdit';
 import { reprojectRing } from '../geo/projection';
@@ -51,6 +51,8 @@ export interface ProjectState {
   setIntersectionVertex: (i: number, on: boolean) => void;
   setSetback: (m: number) => void;
   setFeeCharged: (fee: boolean) => void;
+  /** 探索する駐車角度（90・60・45 の順にそろえる） */
+  setStallAngles: (angles: readonly StallAngle[]) => void;
 
   setBuilding: (b: Building | null) => void;
   updateBuilding: (patch: Partial<Building>) => void;
@@ -231,6 +233,13 @@ export const useProjectStore = create<ProjectState>()(
       setFeeCharged: (fee) =>
         set((s) => {
           s.project.feeCharged = fee;
+        }),
+
+      setStallAngles: (angles) =>
+        set((s) => {
+          s.project.settings.stallAngles = ([90, 60, 45] as const).filter((a) =>
+            angles.includes(a),
+          );
         }),
 
       setBuilding: (b) =>

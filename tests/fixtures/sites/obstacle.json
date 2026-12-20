@@ -1,0 +1,33 @@
+{
+  "epsgZone": 9,
+  "origin": [1000, 2000],
+  "setbackM": 0,
+  "building": null,
+  "exclusions": [
+    [
+      [15, 15],
+      [25, 15],
+      [25, 25],
+      [15, 25]
+    ]
+  ],
+  "cases": [],
+  "name": "obstacle",
+  "summary": "正方形 40×40m の中央に 10×10m の除外エリア、建物なし。南の辺（道路）の中央に出入口 1 か所",
+  "outer": [
+    [0, 0],
+    [40, 0],
+    [40, 40],
+    [0, 40]
+  ],
+  "roadEdges": [0],
+  "entrances": [
+    {
+      "edgeIndex": 0,
+      "t": 0.5,
+      "widthM": 6,
+      "kind": "both"
+    }
+  ],
+  "buildableAreaM2": 1500
+}

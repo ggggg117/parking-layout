@@ -53,18 +53,19 @@ export interface CandidateLayout {
 /**
  * 1 つの候補で配置し、集計する。buildable を渡せば計算し直さない。
  */
-export function runCandidate(
+export function placeCandidate(
   input: LayoutInput,
   params: CandidateParams,
   std: Standards,
   buildable: Buildable = computeBuildable(input, std),
+  firstDir: 1 | -1 = 1,
 ): CandidateLayout {
   const { site } = input;
   const ring = site.boundary.outer;
   const entrancePoints = input.entrances
     .map((e) => entranceGeometry(ring, e)?.center)
     .filter((p): p is Vec2 => p !== undefined);
-  const opts = { pivot: layoutPivot(site), entrancePoints };
+  const opts = { pivot: layoutPivot(site), entrancePoints, firstDir };
 
   const stalls: Stall[] = [];
   const aisles: Aisle[] = [];
@@ -76,7 +77,7 @@ export function runCandidate(
       const n = stalls.length + 1;
       stalls.push({
         id: `s${n}`,
-        kind: 'standard',
+        kind: s.kind,
         polygon: s.polygon,
         angleDeg: s.angleDeg,
         aisleId: s.aisleKey,

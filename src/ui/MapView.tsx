@@ -37,7 +37,11 @@ import { moveEntranceTo, placeEntranceAt, roundRotation, setPlacingEntrance } fr
 import { BUILDING_FILL_LAYER, OverlayLayers, type OverlayData } from './overlayLayers';
 import { aisleArrows } from '../layout/drawing';
 import { aisleRects } from '../layout/metrics';
-import { currentStandards, useBuildable, useLayout, useStandards } from './derived';
+import { currentStandards, useBuildable, useStandards } from './derived';
+import { UI } from '../config/ui';
+import { ringCentroid } from '../geo/polygon';
+import { selectedPlan, useResultStore } from '../store/resultStore';
+import type { LayoutResult } from '../domain/types';
 import { formatArea, formatDeg, formatLength } from './format';
 
 /** 回転のハンドルを置く、建物の正面からの距離 [m]（画面の操作用。基準値ではない） */
@@ -126,8 +130,10 @@ export function MapView() {
   const entrances = useProjectStore((s) => s.project.entrances);
   const exclusions = useProjectStore((s) => s.project.exclusions);
   const buildable = useBuildable();
-  const layout = useLayout();
+  const plan = useResultStore(selectedPlan);
+  const faded = useResultStore((s) => s.status === 'running' || s.stale);
   const std = useStandards();
+  const stallLabelsRef = useRef<LabelLayer | null>(null);
 
   // 地図と Terra Draw を 1 回だけ作る
   useEffect(() => {
@@ -160,6 +166,7 @@ export function MapView() {
       registerSiteDraw(ctrl);
       overlayRef.current = new OverlayLayers(m);
       labelsRef.current = new LabelLayer(m);
+      stallLabelsRef.current = new LabelLayer(m);
       setReady(true);
     });
 
@@ -389,20 +396,63 @@ export function MapView() {
       }),
       showBuildable,
       layout:
-        layout && showLayout
+        plan && showLayout
           ? {
-              stalls: layout.result.stalls.map((st) => ringsToLngLat([st.polygon], z)),
-              aisles: [...layout.result.aisles, ...layout.result.connectors].flatMap((a) =>
+              stalls: plan.stalls.map((st) => ringsToLngLat([st.polygon], z)),
+              aisles: [...plan.aisles, ...plan.connectors].flatMap((a) =>
                 aisleRects(a).map((r) => ({ coords: ringsToLngLat([r], z), kind: a.kind })),
               ),
-              arrows: layout.result.aisles.flatMap((a) =>
+              arrows: [...plan.aisles, ...plan.connectors].flatMap((a) =>
                 aisleArrows(a).map((r) => ringsToLngLat([r], z)),
               ),
+              turnarounds: plan.turnarounds.map((r) => ringsToLngLat([r], z)),
+              cornerCuts: plan.cornerCuts.map((r) => ringsToLngLat([r], z)),
+              opacity: faded ? UI.staleOpacity : 1,
             }
           : null,
     };
     ov.update(data);
-  }, [ready, site, building, entrances, buildable, showBuildable, std, layout, showLayout]);
+  }, [ready, site, building, entrances, buildable, showBuildable, std, plan, showLayout, faded]);
+
+  // 区画の番号（ズームしたときだけ、画面に見えている区画に出す）
+  useEffect(() => {
+    const layer = stallLabelsRef.current;
+    if (!map || !ready || !layer) return;
+    const zone = site?.epsgZone;
+    const shown: LayoutResult | null = plan && showLayout ? plan : null;
+    const centers =
+      shown && zone !== undefined
+        ? shown.stalls.map((st) => ({
+            id: st.id,
+            number: st.number,
+            lngLat: toLngLat(ringCentroid(st.polygon), zone),
+          }))
+        : [];
+    const refresh = (): void => {
+      if (centers.length === 0 || map.getZoom() < UI.stallLabelMinZoom) {
+        layer.clear();
+        return;
+      }
+      const b = map.getBounds();
+      const labels: MapLabel[] = [];
+      for (const c of centers) {
+        if (!b.contains(c.lngLat)) continue;
+        labels.push({
+          key: `stall-${c.id}`,
+          lngLat: c.lngLat,
+          text: String(c.number),
+          className: faded ? 'stall-number faded' : 'stall-number',
+        });
+        if (labels.length >= UI.stallLabelMax) break;
+      }
+      layer.update(labels);
+    };
+    refresh();
+    map.on('moveend', refresh);
+    return () => {
+      map.off('moveend', refresh);
+    };
+  }, [map, ready, site, plan, showLayout, faded]);
 
   // 建物の回転のハンドル
   useEffect(() => {

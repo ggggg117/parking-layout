@@ -1,0 +1,49 @@
+{
+  "name": "rect_40x60_cvs_b",
+  "summary": "長方形 40×60m（東西 40m・南北 60m）、南の辺（40m）が道路。コンビニ（間口 18 × 奥行き 13m）を奥（北）に、正面を道路に向けて配置（建物を奥、駐車場を道路側にする主なケース）。出入口は南の辺の東寄りに 1 か所",
+  "epsgZone": 9,
+  "origin": [1000, 2000],
+  "outer": [
+    [0, 0],
+    [40, 0],
+    [40, 60],
+    [0, 60]
+  ],
+  "roadEdges": [0],
+  "setbackM": 0,
+  "building": {
+    "center": [20, 52.5],
+    "widthM": 18,
+    "depthM": 13,
+    "rotationDeg": 180,
+    "entranceSide": "front",
+    "walkwayM": {
+      "front": 2,
+      "back": 1,
+      "left": 1,
+      "right": 1
+    }
+  },
+  "entrances": [
+    {
+      "edgeIndex": 0,
+      "t": 0.9,
+      "widthM": 6,
+      "kind": "both"
+    }
+  ],
+  "exclusions": [],
+  "buildableAreaM2": 2080,
+  "search": {
+    "handBest": {
+      "params": {
+        "axisDeg": 0,
+        "offsetM": 1,
+        "stallAngleDeg": 90,
+        "crossAisleMode": "oneEnd"
+      },
+      "total": 69
+    }
+  },
+  "cases": []
+}
