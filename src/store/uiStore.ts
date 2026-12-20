@@ -11,6 +11,8 @@ export type DrawMode = 'idle' | 'drawing' | 'editing';
 export type DrawTarget = 'site' | 'exclusion';
 /** 地図のクリックで置くもの */
 export type Placing = 'none' | 'entrance';
+/** 地図で選択しているもの（建物：回転のハンドルを出す） */
+export type MapSelection = { kind: 'building' } | null;
 
 export interface UiState {
   basemap: Basemap;
@@ -23,6 +25,8 @@ export interface UiState {
   showLayout: boolean;
   /** 選択中の除外エリア */
   selectedExclusionId: string | null;
+  /** 地図で選択しているもの */
+  selection: MapSelection;
   /** 作図中の頂点（経緯度）。カーソルに追従する最後の頂点を含む */
   draft: LngLat[];
   /** 系番号の自動判定の状態 */
@@ -38,6 +42,7 @@ export interface UiState {
   setShowBuildable: (v: boolean) => void;
   setShowLayout: (v: boolean) => void;
   setSelectedExclusionId: (id: string | null) => void;
+  setSelection: (s: MapSelection) => void;
   setDraft: (d: LngLat[]) => void;
   setZoneDetection: (z: UiState['zoneDetection']) => void;
   setNotice: (msg: string | null) => void;
@@ -52,6 +57,7 @@ export const useUiStore = create<UiState>()((set) => ({
   showBuildable: true,
   showLayout: true,
   selectedExclusionId: null,
+  selection: null,
   draft: [],
   zoneDetection: { status: 'idle', result: null },
   notice: null,
@@ -63,6 +69,7 @@ export const useUiStore = create<UiState>()((set) => ({
   setShowBuildable: (showBuildable) => set({ showBuildable }),
   setShowLayout: (showLayout) => set({ showLayout }),
   setSelectedExclusionId: (selectedExclusionId) => set({ selectedExclusionId }),
+  setSelection: (selection) => set({ selection }),
   setDraft: (draft) => set({ draft }),
   setZoneDetection: (zoneDetection) => set({ zoneDetection }),
   setNotice: (notice) => set({ notice }),

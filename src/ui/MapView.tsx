@@ -43,6 +43,15 @@ import { ringCentroid } from '../geo/polygon';
 import { selectedPlan, useResultStore } from '../store/resultStore';
 import type { LayoutResult } from '../domain/types';
 import { formatArea, formatDeg, formatLength } from './format';
+import {
+  alongEdge,
+  edgeLabelBox,
+  edgeLabelPoint,
+  metersPerPixel,
+  outwardNormal,
+  type EdgeSpan,
+} from './edgeLabelPlacement';
+import { signedArea } from '../geo/polygon';
 
 /** 回転のハンドルを置く、建物の正面からの距離 [m]（画面の操作用。基準値ではない） */
 const ROTATE_HANDLE_MIN_M = 5;
@@ -50,13 +59,39 @@ const ROTATE_HANDLE_DEPTH_RATIO = 0.3;
 /** 新しい敷地の縦・横の大きい方が、画面上でこの大きさ [px] より小さければ、敷地に寄せる */
 const FIT_MIN_PX = 160;
 
-function buildLabels(m: SiteMetricsResult, zone: PlaneZone, closed: boolean): MapLabel[] {
+/** 辺の長さのラベルを、出入口の番号の印からずらすための情報 */
+interface EdgeLabelShift {
+  /** 辺ごとの出入口の開口 [m] */
+  openings: ReadonlyMap<number, EdgeSpan[]>;
+  mPerPx: number;
+  ccw: boolean;
+}
+
+function buildLabels(
+  m: SiteMetricsResult,
+  zone: PlaneZone,
+  closed: boolean,
+  shift: EdgeLabelShift | null = null,
+): MapLabel[] {
   const labels: MapLabel[] = [];
   for (const e of m.edges) {
+    const text = formatLength(e.lengthM);
+    const openings = shift?.openings.get(e.index) ?? [];
+    const p =
+      shift && openings.length > 0
+        ? edgeLabelPoint(
+            e.from,
+            e.to,
+            openings,
+            edgeLabelBox(text),
+            outwardNormal(e.from, e.to, shift.ccw),
+            shift.mPerPx,
+          )
+        : e.mid;
     labels.push({
       key: `edge-${e.index}`,
-      lngLat: toLngLat(e.mid, zone),
-      text: formatLength(e.lengthM),
+      lngLat: toLngLat(p, zone),
+      text,
       className: 'edge',
     });
   }
@@ -125,6 +160,7 @@ export function MapView() {
   const placing = useUiStore((s) => s.placing);
   const showBuildable = useUiStore((s) => s.showBuildable);
   const showLayout = useUiStore((s) => s.showLayout);
+  const selection = useUiStore((s) => s.selection);
   const site = useProjectStore((s) => s.project.site);
   const building = useProjectStore((s) => s.project.building);
   const entrances = useProjectStore((s) => s.project.entrances);
@@ -136,6 +172,8 @@ export function MapView() {
   const stallLabelsRef = useRef<LabelLayer | null>(null);
   /** 区画の番号を表示しているか（そのズームでは、敷地の面積のラベルを隠す。重なるため） */
   const [stallNumbersShown, setStallNumbersShown] = useState(false);
+  /** 地図のズーム（辺の長さのラベルを出入口の印からずらす量を、画面の px で決めるため） */
+  const [zoom, setZoom] = useState<number | null>(null);
 
   // 地図と Terra Draw を 1 回だけ作る
   useEffect(() => {
@@ -156,6 +194,7 @@ export function MapView() {
       const c = m.getCenter();
       useUiStore.getState().setMapCenter([c.lng, c.lat]);
     });
+    m.on('zoomend', () => setZoom(m.getZoom()));
     m.on('load', () => {
       const ctrl = new SiteDrawController(m, {
         onDraft: (lngLats) => useUiStore.getState().setDraft(lngLats),
@@ -169,6 +208,7 @@ export function MapView() {
       overlayRef.current = new OverlayLayers(m);
       labelsRef.current = new LabelLayer(m);
       stallLabelsRef.current = new LabelLayer(m);
+      setZoom(m.getZoom());
       setReady(true);
     });
 
@@ -199,6 +239,7 @@ export function MapView() {
       const moveTo = beginBuildingDrag(e.lngLat);
       if (!moveTo) return;
       e.preventDefault(); // 地図を動かさない
+      useUiStore.getState().setSelection({ kind: 'building' });
       const onMove = (ev: maplibregl.MapMouseEvent) => moveTo(ev.lngLat);
       m.on('mousemove', onMove);
       m.once('mouseup', () => {
@@ -211,6 +252,7 @@ export function MapView() {
       const moveTo = beginBuildingDrag(e.lngLat);
       if (!moveTo) return;
       e.preventDefault(); // 地図を動かさない
+      useUiStore.getState().setSelection({ kind: 'building' });
       const onMove = (ev: maplibregl.MapTouchEvent) => {
         if (ev.points.length !== 1) {
           end();
@@ -229,16 +271,34 @@ export function MapView() {
       m.on('touchcancel', end);
     });
 
-    // 出入口を置くモードのクリック
+    // 出入口を置くモードのクリック。それ以外は、建物をクリック（タップ）すると選択し、
+    // ほかの場所をクリックすると選択を外す
     m.on('click', (e) => {
-      if (useUiStore.getState().placing !== 'entrance') return;
-      if (placeEntranceAt([e.lngLat.lng, e.lngLat.lat], currentStandards()))
-        setPlacingEntrance(false);
+      const ui = useUiStore.getState();
+      if (ui.placing === 'entrance') {
+        if (placeEntranceAt([e.lngLat.lng, e.lngLat.lat], currentStandards()))
+          setPlacingEntrance(false);
+        return;
+      }
+      if (ui.drawMode === 'drawing') return;
+      const onBuilding =
+        m.getLayer(BUILDING_FILL_LAYER) !== undefined &&
+        m.queryRenderedFeatures(e.point, { layers: [BUILDING_FILL_LAYER] }).length > 0;
+      if (onBuilding) ui.setSelection({ kind: 'building' });
+      else if (ui.selection) ui.setSelection(null);
     });
+    // Esc キーで選択を外す
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape' && useUiStore.getState().selection) {
+        useUiStore.getState().setSelection(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
 
     setMap(m);
     const entranceMarkers = entranceMarkersRef.current;
     return () => {
+      window.removeEventListener('keydown', onKey);
       registerSiteDraw(null);
       controllerRef.current?.destroy();
       controllerRef.current = null;
@@ -337,7 +397,24 @@ export function MapView() {
       layer.clear();
       return;
     }
-    const labels = buildLabels(siteMetrics(site.boundary.outer, true), site.epsgZone, true).filter(
+    // 出入口の番号の印に重ならないように、辺の長さのラベルをずらす
+    const ring = site.boundary.outer;
+    const openings = new Map<number, EdgeSpan[]>();
+    for (const e of entrances) {
+      const g = entranceGeometry(ring, e);
+      const a = ring[e.edgeIndex];
+      const b = ring[(e.edgeIndex + 1) % ring.length];
+      if (!g || !a || !b) continue;
+      const list = openings.get(e.edgeIndex) ?? [];
+      list.push([alongEdge(a, b, g.start), alongEdge(a, b, g.end)]);
+      openings.set(e.edgeIndex, list);
+    }
+    const lat = toLngLat(ringCentroid(ring), site.epsgZone)[1];
+    const shift: EdgeLabelShift | null =
+      zoom !== null
+        ? { openings, mPerPx: metersPerPixel(lat, zoom), ccw: signedArea(ring) > 0 }
+        : null;
+    const labels = buildLabels(siteMetrics(ring, true), site.epsgZone, true, shift).filter(
       (l) => !(stallNumbersShown && l.key === 'area'),
     );
     if (building) {
@@ -349,7 +426,7 @@ export function MapView() {
       });
     }
     layer.update(labels);
-  }, [ready, drawMode, drawTarget, draft, site, building, stallNumbersShown]);
+  }, [ready, drawMode, drawTarget, draft, site, building, entrances, zoom, stallNumbersShown]);
 
   // 重ね表示（配置可能領域・セットバック・建物・出入口）
   useEffect(() => {
@@ -362,6 +439,7 @@ export function MapView() {
         setback: [],
         walkway: null,
         building: null,
+        buildingSelected: false,
         buildingEntrance: null,
         corners: [],
         entrances: [],
@@ -380,6 +458,7 @@ export function MapView() {
           ? ringsToLngLat([buildable.walkway, [...buildable.building].reverse()], z)
           : null,
       building: buildable.building ? ringsToLngLat([buildable.building], z) : null,
+      buildingSelected: selection?.kind === 'building',
       buildingEntrance: building ? toLngLat(buildingEntrancePoint(building), z) : null,
       corners: [
         ...roadCornerVertices(
@@ -416,7 +495,19 @@ export function MapView() {
           : null,
     };
     ov.update(data);
-  }, [ready, site, building, entrances, buildable, showBuildable, std, plan, showLayout, faded]);
+  }, [
+    ready,
+    site,
+    building,
+    entrances,
+    buildable,
+    showBuildable,
+    std,
+    plan,
+    showLayout,
+    faded,
+    selection,
+  ]);
 
   // 区画の番号（ズームしたときだけ、画面に見えている区画に出す）
   useEffect(() => {
@@ -460,12 +551,23 @@ export function MapView() {
     };
   }, [map, ready, site, plan, showLayout, faded]);
 
-  // 建物の回転のハンドル
+  // 建物がなくなったら選択を外す
+  useEffect(() => {
+    if (!building && useUiStore.getState().selection?.kind === 'building') {
+      useUiStore.getState().setSelection(null);
+    }
+  }, [building]);
+
+  // 建物の回転のハンドル。案を地図に表示しているあいだは、区画に重なるので、建物を選択したときだけ出す
+  const layoutShown = plan !== null && showLayout;
+  const showRotateHandle = building !== null && (!layoutShown || selection?.kind === 'building');
   useEffect(() => {
     if (!map || !ready) return;
-    if (!site || !building) {
-      rotateMarkerRef.current?.remove();
-      rotateMarkerRef.current = null;
+    if (!site || !building || !showRotateHandle) {
+      if (!rotatingRef.current) {
+        rotateMarkerRef.current?.remove();
+        rotateMarkerRef.current = null;
+      }
       return;
     }
     const z = site.epsgZone;
@@ -503,7 +605,7 @@ export function MapView() {
       rotateMarkerRef.current = mk;
     }
     if (!rotatingRef.current) mk.setLngLat(toLngLat(rotateHandlePlane(building), z));
-  }, [map, ready, site, building]);
+  }, [map, ready, site, building, showRotateHandle]);
 
   // 出入口の印（ドラッグで道路の辺に沿って動かす）
   useEffect(() => {

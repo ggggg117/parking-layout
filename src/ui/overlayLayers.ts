@@ -22,6 +22,8 @@ export interface OverlayData {
   /** 建物＋歩行帯（建物の部分は穴） */
   walkway: PolygonCoords | null;
   building: PolygonCoords | null;
+  /** 建物を選択している（輪郭を強調する） */
+  buildingSelected: boolean;
   buildingEntrance: LngLat | null;
   /** 出入口の角（交差点の側端・道路の曲がり角）とみなす頂点 */
   corners: LngLat[];
@@ -63,6 +65,8 @@ export const OVERLAY_COLORS = {
 
 /** 建物のレイヤーの id（ドラッグの判定に使う） */
 export const BUILDING_FILL_LAYER = 'pl-building-fill';
+/** 選択しているものの輪郭の色 */
+export const SELECTED_COLOR = '#f08c00';
 
 const SOURCES = [
   'pl-buildable',
@@ -112,6 +116,7 @@ const LAYOUT_OPACITY: ReadonlyArray<[string, 'fill-opacity' | 'line-opacity', nu
 
 export class OverlayLayers {
   private layoutOpacity = 1;
+  private buildingSelected = false;
 
   constructor(private readonly map: MapLibreMap) {
     for (const id of SOURCES) map.addSource(id, { type: 'geojson', data: EMPTY });
@@ -297,6 +302,15 @@ export class OverlayLayers {
     });
     this.setData('pl-walkway', polygonFeatures(d.walkway ? [d.walkway] : []));
     this.setData('pl-building', polygonFeatures(d.building ? [d.building] : []));
+    if (d.buildingSelected !== this.buildingSelected) {
+      this.buildingSelected = d.buildingSelected;
+      this.map.setPaintProperty(
+        'pl-building-line',
+        'line-color',
+        d.buildingSelected ? SELECTED_COLOR : '#212529',
+      );
+      this.map.setPaintProperty('pl-building-line', 'line-width', d.buildingSelected ? 4 : 2);
+    }
     this.setData('pl-building-entrance', {
       type: 'FeatureCollection',
       features: d.buildingEntrance
