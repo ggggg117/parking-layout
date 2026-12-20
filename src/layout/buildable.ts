@@ -3,6 +3,8 @@
  *
  *   A = offset(敷地, −setback) − offset(建物, +walkway) − 除外エリア
  *
+ * - 歩行帯は面ごとの幅（M2 の確認）。offset(建物, +walkway) は、各面をその幅だけ外へ出した長方形
+ *   （角は直角）。面ごとの幅がすべて同じなら、角を直角にしたオフセットと一致する。
  * - 面積が minFragmentM2（1㎡）未満の破片は捨てる。
  * - A が複数の島に分かれた場合は島ごとに返す。出入口から到達できない島の除外は、
  *   コネクタを作ったあとの動線の検証（M4）で行う。
@@ -13,7 +15,7 @@
 import type { Standards } from '../config/standards';
 import type { ManualEdits } from '../domain/project';
 import type { Building, Exclusion, PolygonM, Ring, Site } from '../domain/types';
-import { buildingRing } from '../domain/building';
+import { buildingRing, hasNoWalkway, walkwayRing } from '../domain/building';
 import {
   LocalFrame,
   areaM2,
@@ -49,7 +51,7 @@ export interface Buildable {
   free: PolygonM[];
   /** 建物の外形 */
   building: Ring | null;
-  /** 建物＋歩行帯の外形 offset(建物, +walkway) */
+  /** 建物＋歩行帯の外形（面ごとの歩行帯の幅で広げた長方形） */
   walkway: Ring | null;
 }
 
@@ -74,8 +76,8 @@ export function computeBuildable(input: BuildableInput, std: Standards): Buildab
   const bRing = building ? buildingRing(building) : null;
   let walkwayPaths: Paths64 = [];
   if (building && bRing) {
-    const bPaths = frame.ringsToPaths([bRing]);
-    walkwayPaths = building.walkwayM > 0 ? offset(bPaths, building.walkwayM) : union(bPaths);
+    const ring = hasNoWalkway(building) ? bRing : walkwayRing(building);
+    walkwayPaths = union(frame.ringsToPaths([ring]));
   }
 
   // 障害物：除外エリア、ロックした区画、削除した区画の跡
@@ -96,7 +98,7 @@ export function computeBuildable(input: BuildableInput, std: Standards): Buildab
 
   const F = blocked.length > 0 ? difference(sitePaths, blocked) : union(sitePaths);
 
-  const walkwayRing = walkwayPaths[0] ? frame.pathToRing(walkwayPaths[0]) : null;
+  const walkway = walkwayPaths[0] ? frame.pathToRing(walkwayPaths[0]) : null;
 
   return {
     islands: toPolygons(frame, kept),
@@ -106,7 +108,7 @@ export function computeBuildable(input: BuildableInput, std: Standards): Buildab
     inner: toPolygons(frame, splitIslands(innerPaths)),
     free: toPolygons(frame, splitIslands(F)),
     building: bRing,
-    walkway: walkwayRing,
+    walkway,
   };
 }
 

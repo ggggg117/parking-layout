@@ -20,6 +20,8 @@ import {
   startDrawing,
 } from './siteActions';
 import { toggleRoadEdge } from './inputActions';
+import { useStandards } from './derived';
+import { roadCornerVertices } from '../domain/entrance';
 
 function ZoneBlock() {
   const site = useProjectStore((s) => s.project.site);
@@ -102,8 +104,19 @@ function SiteTables() {
   const setSetback = useProjectStore((s) => s.setSetback);
   const feeCharged = useProjectStore((s) => s.project.feeCharged);
   const setFeeCharged = useProjectStore((s) => s.setFeeCharged);
+  const setIntersectionVertex = useProjectStore((s) => s.setIntersectionVertex);
   const setNotice = useUiStore((s) => s.setNotice);
+  const std = useStandards();
   const m = useMemo(() => (site ? siteMetrics(site.boundary.outer, true) : null), [site]);
+  const { corners, autoCorners } = useMemo(() => {
+    if (!site) return { corners: new Set<number>(), autoCorners: new Set<number>() };
+    const ring = site.boundary.outer;
+    const min = std.roadCornerMinTurnDeg;
+    return {
+      corners: roadCornerVertices(ring, site.roadEdges, site.intersectionVertices, min),
+      autoCorners: roadCornerVertices(ring, site.roadEdges, [], min),
+    };
+  }, [site, std]);
   if (!site || !m) return null;
 
   const rejectCrossing = (ok: boolean): boolean => {
@@ -202,6 +215,11 @@ function SiteTables() {
       </p>
 
       <h3>頂点（平面直角座標 [m]。x＝東、y＝北）</h3>
+      <p className="muted small">
+        「交差点」は出入口の角の判定に使います（交差点の側端・道路の曲がり角から 5m
+        以内に出入口を設けない）。道路の辺どうしが接する角（角地）は自動で印が付きます。
+        隣地との境界で終わる頂点は、印を付けなければ角としません。
+      </p>
       <table className="grid" data-testid="vertex-table">
         <thead>
           <tr>
@@ -209,12 +227,13 @@ function SiteTables() {
             <th>x（東）</th>
             <th>y（北）</th>
             <th>内角</th>
+            <th title="出入口の「角」の判定に使う（駐車場法施行令 第7条）">交差点</th>
             <th />
           </tr>
         </thead>
         <tbody>
           {m.vertices.map((v, i) => (
-            <tr key={i}>
+            <tr key={i} className={corners.has(i) ? 'corner' : ''}>
               <td>{i + 1}</td>
               <td>
                 <NumberField
@@ -233,6 +252,20 @@ function SiteTables() {
                 />
               </td>
               <td>{formatDeg(m.interiorAnglesDeg[i] ?? Number.NaN)}</td>
+              <td className="center">
+                <input
+                  type="checkbox"
+                  aria-label={`頂点 ${i + 1} は交差点・道路の曲がり角`}
+                  title={
+                    autoCorners.has(i)
+                      ? '道路の辺どうしが接する角（角地）なので、自動で角とします'
+                      : '交差点・道路の曲がり角なら印を付けます'
+                  }
+                  checked={corners.has(i)}
+                  disabled={autoCorners.has(i)}
+                  onChange={(ev) => setIntersectionVertex(i, ev.target.checked)}
+                />
+              </td>
               <td>
                 <button
                   type="button"

@@ -22,6 +22,11 @@ export interface Site {
   boundary: PolygonM;
   /** 道路に接する辺の index。辺 i は頂点 i → 頂点 i+1（最後の辺は最後の頂点 → 頂点 0） */
   roadEdges: number[];
+  /**
+   * 手動で「交差点」の印を付けた頂点の index（出入口の角の判定に使う）。
+   * 道路の辺どうしが接する頂点（角地の角）は、印がなくても角とみなす（domain/entrance.ts）。
+   */
+  intersectionVertices: number[];
   setbackM: number;
   /** 名前は仕様のまま。値は系番号（1〜19）で、EPSG コードではない */
   epsgZone: PlaneZone;
@@ -29,8 +34,11 @@ export interface Site {
 
 export type BuildingSide = 'front' | 'back' | 'left' | 'right';
 
+/** 面ごとの値（正面・背面・左・右） */
+export type PerSide<T> = Record<BuildingSide, T>;
+
 /**
- * 建物。widthM はローカル x 方向、depthM はローカル y 方向。
+ * 建物。widthM はローカル x 方向（正面の辺＝間口）、depthM はローカル y 方向（奥行き）。
  * rotationDeg は東から反時計回り。front = ローカル +y 側、back = −y、right = +x、left = −x
  * （建物の内側から正面を見たときの左右）。入口は entranceSide の辺の中点。
  */
@@ -40,7 +48,8 @@ export interface Building {
   depthM: number;
   rotationDeg: number;
   entranceSide: BuildingSide;
-  walkwayM: number;
+  /** 面ごとの歩行帯の幅 [m]（建物の外側へ取る） */
+  walkwayM: PerSide<number>;
 }
 
 export interface Entrance {

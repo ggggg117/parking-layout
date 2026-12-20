@@ -2,7 +2,7 @@
  * プロジェクトの状態（入力・設定・手動編集）。Undo/Redo の対象（Undo/Redo 自体は M5 で実装）。
  *
  * 座標は平面直角座標（m）で持つ。系番号を変えたときは、すべての座標を変換し直す。
- * 敷地の頂点が変わったときは、道路の辺と出入口を新しい辺に付け替える（domain/siteEdit.ts）。
+ * 敷地の頂点が変わったときは、道路の辺・出入口・「交差点」の印を付け替える（domain/siteEdit.ts）。
  */
 
 import { create } from 'zustand';
@@ -27,7 +27,7 @@ export interface ProjectState {
   project: Project;
   /**
    * 新しい敷地にする（作図の完了・数値での作図）。頂点列は反時計回りにそろえる。
-   * 道路の辺と出入口は消す。建物と除外エリアは残す（系が変われば変換する）。
+   * 道路の辺・出入口・「交差点」の印は消す。建物と除外エリアは残す（系が変われば変換する）。
    */
   setSiteOuter: (outer: Ring, zone: PlaneZone, zoneSource: ZoneSource) => void;
   /** 敷地の頂点列を編集する（地図上のドラッグ・追加・削除）。自己交差するなら変えない */
@@ -47,6 +47,8 @@ export interface ProjectState {
 
   /** 辺 i を道路に接する辺にする／しない。しないときは、その辺の出入口を消し、消した数を返す */
   setRoadEdge: (i: number, on: boolean) => number;
+  /** 頂点 i に「交差点」の印を付ける／外す（出入口の角の判定に使う） */
+  setIntersectionVertex: (i: number, on: boolean) => void;
   setSetback: (m: number) => void;
   setFeeCharged: (fee: boolean) => void;
 
@@ -78,12 +80,19 @@ export const useProjectStore = create<ProjectState>()(
       if (!site || next.length < MIN_SITE_VERTICES || !isSimpleRing(next)) return { ok: false };
       // 編集で向きが変わることはないが、念のため反時計回りにそろえる（そろえた場合は付け替えられない）
       const ring = signedArea(next) < 0 ? [...next].reverse() : next;
-      const r = remapSiteRefs(site.boundary.outer, ring, site.roadEdges, get().project.entrances);
+      const r = remapSiteRefs(
+        site.boundary.outer,
+        ring,
+        site.roadEdges,
+        get().project.entrances,
+        site.intersectionVertices,
+      );
       set((s) => {
         const st = s.project.site;
         if (!st) return;
         st.boundary.outer = copyRing(ring);
         st.roadEdges = r.roadEdges;
+        st.intersectionVertices = r.intersectionVertices;
         s.project.entrances = r.entrances;
       });
       return { ok: true, removedEntrances: r.removed.length };
@@ -108,6 +117,7 @@ export const useProjectStore = create<ProjectState>()(
             prev.boundary = { outer: ring, holes: [] };
             prev.epsgZone = zone;
             prev.roadEdges = [];
+            prev.intersectionVertices = [];
           } else {
             s.project.site = createSite(ring, zone);
           }
@@ -203,6 +213,16 @@ export const useProjectStore = create<ProjectState>()(
         return removed;
       },
 
+      setIntersectionVertex: (i, on) =>
+        set((s) => {
+          const st = s.project.site;
+          if (!st || i < 0 || i >= st.boundary.outer.length) return;
+          const marks = new Set(st.intersectionVertices);
+          if (on) marks.add(i);
+          else marks.delete(i);
+          st.intersectionVertices = [...marks].sort((a, b) => a - b);
+        }),
+
       setSetback: (m) =>
         set((s) => {
           if (s.project.site && m >= 0) s.project.site.setbackM = m;
@@ -215,7 +235,9 @@ export const useProjectStore = create<ProjectState>()(
 
       setBuilding: (b) =>
         set((s) => {
-          s.project.building = b ? { ...b, center: { ...b.center } } : null;
+          s.project.building = b
+            ? { ...b, center: { ...b.center }, walkwayM: { ...b.walkwayM } }
+            : null;
         }),
 
       updateBuilding: (patch) =>
@@ -224,6 +246,7 @@ export const useProjectStore = create<ProjectState>()(
           if (!b) return;
           Object.assign(b, patch);
           if (patch.center) b.center = { ...patch.center };
+          if (patch.walkwayM) b.walkwayM = { ...patch.walkwayM };
         }),
 
       addEntrance: (e) =>

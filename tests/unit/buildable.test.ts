@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import { resolveStandards } from '../../src/config/standards';
 import { createSite } from '../../src/domain/project';
-import type { Building, Exclusion, PolygonM, Ring, Site } from '../../src/domain/types';
+import type { Building, Exclusion, PerSide, PolygonM, Ring, Site } from '../../src/domain/types';
 import { computeBuildable, outsideAreaM2, overlapAreaM2 } from '../../src/layout/buildable';
 import { polygonArea, signedArea } from '../../src/geo/polygon';
 import type { Vec2 } from '../../src/geo/vec';
@@ -37,8 +37,12 @@ function building(
   widthM: number,
   depthM: number,
   rotationDeg = 0,
-  walkwayM = 1.5,
+  walkway: number | PerSide<number> = 1.5,
 ): Building {
+  const walkwayM =
+    typeof walkway === 'number'
+      ? { front: walkway, back: walkway, left: walkway, right: walkway }
+      : walkway;
   return { center, widthM, depthM, rotationDeg, entranceSide: 'front', walkwayM };
 }
 
@@ -122,6 +126,32 @@ describe('建物と歩行帯', () => {
     expect(b.walkway).toHaveLength(4);
     expect(Math.abs(signedArea(b.walkway as Ring))).toBeCloseTo(16 * 21, 6);
     expect(Math.abs(signedArea(b.building as Ring))).toBeCloseTo(13 * 18, 9);
+  });
+
+  it('歩行帯は面ごとに取る（正面 2m、側面・背面 1m）', () => {
+    // 正面 = +y（北）。外形は x: 15 ± (6.5 + 1)、y: 25 − 9 − 1 〜 25 + 9 + 2
+    const b = computeBuildable(
+      {
+        site: site(rect(0, 0, 30, 50)),
+        building: building({ x: 15, y: 25 }, 13, 18, 0, {
+          front: 2,
+          back: 1,
+          left: 1,
+          right: 1,
+        }),
+        exclusions: [],
+      },
+      std,
+    );
+    expect(b.areaM2).toBeCloseTo(1500 - 15 * 21, 6);
+    const ys = (b.walkway as Ring).map((v) => v.y);
+    expect(Math.max(...ys)).toBeCloseTo(36, 6);
+    expect(Math.min(...ys)).toBeCloseTo(15, 6);
+  });
+
+  it('既定値の歩行帯（正面 2m、側面・背面 1m）', () => {
+    const w = std.defaults.walkwayM;
+    expect([w.front, w.back, w.left, w.right]).toEqual([2, 1, 1, 1]);
   });
 
   it('回転した建物（30°）でも、除く面積は (13+3) × (18+3)', () => {

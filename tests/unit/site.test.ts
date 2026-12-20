@@ -233,6 +233,20 @@ describe('ストアでの敷地の編集', () => {
     expect(st().project.feeCharged).toBe(true);
   });
 
+  it('「交差点」の印：付け外し、頂点の追加で番号がずれ、描き直すと消える', () => {
+    st().setSiteOuter(rect(30, 50), 9, 'api');
+    st().setIntersectionVertex(2, true);
+    st().setIntersectionVertex(1, true);
+    st().setIntersectionVertex(9, true); // 存在しない頂点は無視
+    expect(st().project.site?.intersectionVertices).toEqual([1, 2]);
+    st().setIntersectionVertex(1, false);
+    expect(st().project.site?.intersectionVertices).toEqual([2]);
+    st().insertVertexOnEdge(0); // 頂点 1 の位置に追加 → 頂点 2 は 3 に
+    expect(st().project.site?.intersectionVertices).toEqual([3]);
+    st().setSiteOuter(rect(20, 20), 9, 'api');
+    expect(st().project.site?.intersectionVertices).toEqual([]);
+  });
+
   it('除外エリアは自己交差する形を受け付けない', () => {
     st().setSiteOuter(rect(30, 50), 9, 'api');
     st().addExclusion({ id: 'x1', polygon: rect(5, 5) });
@@ -256,7 +270,7 @@ function building(): Building {
     depthM: 18,
     rotationDeg: 0,
     entranceSide: 'front',
-    walkwayM: 1.5,
+    walkwayM: { front: 1.5, back: 1.5, left: 1.5, right: 1.5 },
   };
 }
 

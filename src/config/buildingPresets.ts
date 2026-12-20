@@ -1,19 +1,20 @@
 /**
  * 建物のプリセット（仕様 §8）。
- * 「13×18m」は「幅（正面の辺の長さ）× 奥行き」と解釈している（M2 の報告で確認）。
- * 入れ替えは画面の「幅と奥行きを入れ替える」でできる。
+ * 「a×b」は「間口（正面の辺）× 奥行き」で、間口が長い辺（M2 の確認）。
+ * 入れ替えは画面の「間口と奥行きを入れ替える」でできる。
  */
 
 export interface BuildingPreset {
   id: string;
   label: string;
+  /** 間口（正面の辺の長さ） */
   widthM: number;
   depthM: number;
 }
 
 export const BUILDING_PRESETS = [
-  { id: 'cvs', label: 'コンビニ', widthM: 13, depthM: 18 },
-  { id: 'drugstore', label: 'ドラッグストア', widthM: 30, depthM: 40 },
-  { id: 'roadside', label: 'ロードサイド飲食', widthM: 15, depthM: 25 },
-  { id: 'supermarket', label: 'スーパー', widthM: 40, depthM: 60 },
+  { id: 'cvs', label: 'コンビニ', widthM: 18, depthM: 13 },
+  { id: 'drugstore', label: 'ドラッグストア', widthM: 40, depthM: 30 },
+  { id: 'roadside', label: 'ロードサイド飲食', widthM: 25, depthM: 15 },
+  { id: 'supermarket', label: 'スーパー', widthM: 60, depthM: 40 },
 ] as const satisfies readonly BuildingPreset[];

@@ -22,6 +22,8 @@ export interface OverlayData {
   walkway: PolygonCoords | null;
   building: PolygonCoords | null;
   buildingEntrance: LngLat | null;
+  /** 出入口の角（交差点の側端・道路の曲がり角）とみなす頂点 */
+  corners: LngLat[];
   /** 出入口の開口（線分）と種類 */
   entrances: Array<{ id: string; line: [LngLat, LngLat]; kind: 'in' | 'out' | 'both' }>;
   showBuildable: boolean;
@@ -34,6 +36,7 @@ export const OVERLAY_COLORS = {
   walkway: '#adb5bd',
   building: '#495057',
   entrance: { in: '#1971c2', out: '#c2255c', both: '#5f3dc4' },
+  corner: '#d6336c',
 } as const;
 
 /** 建物のレイヤーの id（ドラッグの判定に使う） */
@@ -47,6 +50,7 @@ const SOURCES = [
   'pl-building',
   'pl-building-entrance',
   'pl-entrances',
+  'pl-corners',
 ] as const;
 
 type SourceId = (typeof SOURCES)[number];
@@ -151,6 +155,25 @@ export class OverlayLayers {
         ],
       },
     });
+    this.addCornerLayer();
+  }
+
+  private addCornerLayer(): void {
+    // 頂点の操作の印（Terra Draw）より下に置く
+    this.map.addLayer(
+      {
+        id: 'pl-corners',
+        type: 'circle',
+        source: 'pl-corners',
+        paint: {
+          'circle-radius': 9,
+          'circle-color': 'rgba(0,0,0,0)',
+          'circle-stroke-color': OVERLAY_COLORS.corner,
+          'circle-stroke-width': 2.5,
+        },
+      },
+      this.map.getLayer('td-polygon') ? 'td-polygon' : undefined,
+    );
   }
 
   private setData(id: SourceId, data: GeoJSON.FeatureCollection): void {
@@ -175,6 +198,14 @@ export class OverlayLayers {
             },
           ]
         : [],
+    });
+    this.setData('pl-corners', {
+      type: 'FeatureCollection',
+      features: d.corners.map((c) => ({
+        type: 'Feature',
+        properties: {},
+        geometry: { type: 'Point', coordinates: c },
+      })),
     });
     this.setData('pl-entrances', {
       type: 'FeatureCollection',

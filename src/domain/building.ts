@@ -85,13 +85,14 @@ export function buildingAreaM2(b: Building): number {
  * 幅と奥行きは設計の値なので変えない（系による縮尺の違いは 0.1% 未満）。
  */
 export function reprojectBuilding(b: Building, from: PlaneZone, to: PlaneZone): Building {
-  if (from === to) return { ...b, center: { ...b.center } };
+  if (from === to) return { ...b, center: { ...b.center }, walkwayM: { ...b.walkwayM } };
   const ring = reprojectRing(buildingRing(b), from, to);
   const p0 = ring[0] as Vec2;
   const p1 = ring[1] as Vec2;
   const d = sub(p1, p0);
   return {
     ...b,
+    walkwayM: { ...b.walkwayM },
     center: ringCentroid(ring),
     rotationDeg: normalizeDeg360(radToDeg(Math.atan2(d.y, d.x))),
   };
@@ -127,4 +128,28 @@ export function defaultBuildingPlacement(
     if (!best || len > best.len) best = { len, normal };
   }
   return { center, rotationDeg: best ? rotationFacing(best.normal) : 0 };
+}
+
+/**
+ * 建物＋歩行帯の外形（反時計回り）。歩行帯は面ごとの幅で外側へ広げる。
+ * 角は直角（各面の歩行帯を延ばして交わる位置）。頂点 0 は背面の左端。
+ */
+export function walkwayRing(b: Building): Ring {
+  const w = b.walkwayM;
+  const x0 = -b.widthM / 2 - Math.max(0, w.left);
+  const x1 = b.widthM / 2 + Math.max(0, w.right);
+  const y0 = -b.depthM / 2 - Math.max(0, w.back);
+  const y1 = b.depthM / 2 + Math.max(0, w.front);
+  return [
+    localToWorld(b, x0, y0),
+    localToWorld(b, x1, y0),
+    localToWorld(b, x1, y1),
+    localToWorld(b, x0, y1),
+  ];
+}
+
+/** 歩行帯がどの面にもない */
+export function hasNoWalkway(b: Building): boolean {
+  const w = b.walkwayM;
+  return !(w.front > 0 || w.back > 0 || w.left > 0 || w.right > 0);
 }

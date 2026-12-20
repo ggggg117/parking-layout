@@ -6,7 +6,7 @@
 import type { Standards } from '../config/standards';
 import type { Project } from '../domain/project';
 import type { Warning } from '../domain/types';
-import { entranceGeometry } from '../domain/entrance';
+import { entranceCornerDistances, entranceGeometry, roadCornerVertices } from '../domain/entrance';
 import type { Buildable } from './buildable';
 import { outsideAreaM2 } from './buildable';
 
@@ -41,6 +41,12 @@ export function checkInputs(
     });
   }
 
+  const corners = roadCornerVertices(
+    ring,
+    site.roadEdges,
+    site.intersectionVertices,
+    std.roadCornerMinTurnDeg,
+  );
   project.entrances.forEach((e, i) => {
     const g = entranceGeometry(ring, e);
     if (!g) return;
@@ -53,14 +59,16 @@ export function checkInputs(
         targetIds: [e.id],
       });
     }
-    const near = Math.min(g.distToStartCornerM, g.distToEndCornerM);
-    if (near < std.entranceMinDistFromCornerM) {
-      const vertex =
-        g.distToStartCornerM <= g.distToEndCornerM ? e.edgeIndex : (e.edgeIndex + 1) % ring.length;
+    // 角（交差点の側端・道路のまがりかど）まで、道路に沿って測る
+    const cd = entranceCornerDistances(ring, site.roadEdges, corners, e);
+    const near = [cd?.start, cd?.end]
+      .filter((c): c is NonNullable<typeof c> => !!c)
+      .sort((a, b) => a.distanceM - b.distanceM)[0];
+    if (near && near.distanceM < std.entranceMinDistFromCornerM) {
       out.push({
         code: 'ENTRANCE_NEAR_CORNER',
         severity: 'warn',
-        message: `${label}：開口の端から敷地の角（頂点 ${vertex + 1}）までが ${fmt(near)} m です（${fmt(std.entranceMinDistFromCornerM)} m 未満）。`,
+        message: `${label}：開口の端から交差点・道路の曲がり角（頂点 ${near.vertex + 1}）まで、道路に沿って ${fmt(near.distanceM)} m です（${fmt(std.entranceMinDistFromCornerM)} m 未満）。`,
         targetIds: [e.id],
       });
     }

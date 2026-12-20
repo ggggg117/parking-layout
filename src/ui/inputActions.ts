@@ -36,7 +36,7 @@ export function placeBuildingPreset(preset: BuildingPreset, std: Standards): voi
     depthM: preset.depthM,
     rotationDeg: roundRotation(rotationDeg),
     entranceSide: 'front',
-    walkwayM: std.defaults.walkwayM,
+    walkwayM: { ...std.defaults.walkwayM },
   };
   st.setBuilding(b);
 }

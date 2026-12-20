@@ -94,7 +94,12 @@ const buildingArb: fc.Arbitrary<Building | null> = fc.option(
       'left' as const,
       'right' as const,
     ),
-    walkwayM: fc.integer({ min: 0, max: 30 }).map((v) => v / 10),
+    walkwayM: fc.record({
+      front: fc.integer({ min: 0, max: 30 }).map((v) => v / 10),
+      back: fc.integer({ min: 0, max: 30 }).map((v) => v / 10),
+      left: fc.integer({ min: 0, max: 30 }).map((v) => v / 10),
+      right: fc.integer({ min: 0, max: 30 }).map((v) => v / 10),
+    }),
   }),
   { nil: null },
 );

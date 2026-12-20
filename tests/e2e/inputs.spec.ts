@@ -44,21 +44,30 @@ test('建物のプリセットを置くと、建物＋歩行帯を除いた面�
 
   await page.getByLabel('辺 1 は道路に接する').check();
   await page.getByRole('button', { name: /コンビニ/ }).click();
-  // 1,500 − (13 + 2×1.5) × (18 + 2×1.5) = 1,164
-  await expect(area).toHaveText('1,164.00 ㎡');
+  // 間口 18 × 奥行き 13、歩行帯は正面 2m・側面と背面 1m
+  // 1,500 − (18 + 1 + 1) × (13 + 2 + 1) = 1,180
+  await expect(page.getByLabel('建物の間口')).toHaveValue('18.00');
+  await expect(page.getByLabel('建物の奥行き')).toHaveValue('13.00');
+  await expect(page.getByLabel('建物の歩行帯（正面）')).toHaveValue('2.00');
+  await expect(page.getByLabel('建物の歩行帯（背面）')).toHaveValue('1.00');
+  await expect(area).toHaveText('1,180.00 ㎡');
   // 南の道路に正面を向ける：正面（ローカル +y）が南 → 東から反時計回りに 180°
   await expect(page.getByLabel('建物の回転角')).toHaveValue('180.0');
   await expect(page.getByTestId('buildable-islands')).toHaveText('1');
 
-  await page.getByRole('button', { name: '幅と奥行きを入れ替える' }).click();
-  await expect(page.getByLabel('建物の幅')).toHaveValue('18.00');
-  await expect(area).toHaveText('1,164.00 ㎡');
+  // 入れ替えると (13 + 2) × (18 + 3) = 315
+  await page.getByRole('button', { name: '間口と奥行きを入れ替える' }).click();
+  await expect(page.getByLabel('建物の間口')).toHaveValue('13.00');
+  await expect(area).toHaveText('1,185.00 ㎡');
 
-  await fillNumber(page, '建物の周囲の歩行帯', '0');
+  // 正面の歩行帯だけ 0 → (13 + 2) × (18 + 1) = 285
+  await fillNumber(page, '建物の歩行帯（正面）', '0');
+  await expect(area).toHaveText('1,215.00 ㎡');
+  for (const side of ['背面', '左', '右']) await fillNumber(page, `建物の歩行帯（${side}）`, '0');
   await expect(area).toHaveText('1,266.00 ㎡');
 
   // 敷地の幅いっぱいの建物は、配置可能領域を南北の 2 つの島に分ける
-  await fillNumber(page, '建物の幅', '30');
+  await fillNumber(page, '建物の間口', '30');
   await expect(page.getByTestId('buildable-islands')).toHaveText('2');
 
   await page.getByRole('button', { name: '建物を削除' }).click();
@@ -97,7 +106,9 @@ test('建物は地図上でドラッグして動かし、ハンドルで回転�
   expect(errors).toEqual([]);
 });
 
-test('出入口は道路の辺にだけ置け、角に近いと警告し、道路の印を外すと消える', async ({ page }) => {
+test('出入口は道路の辺にだけ置け、交差点・道路の曲がり角に近いと警告し、道路の印を外すと消える', async ({
+  page,
+}) => {
   const errors = watchErrors(page);
   await stubGsi(page);
   await createRectSite(page);
@@ -117,7 +128,7 @@ test('出入口は道路の辺にだけ置け、角に近いと警告し、道�
   await expect(page.getByLabel('出入口 1 の幅')).toHaveValue('6.00');
   await expect(page.locator('[data-code="ENTRANCE_NEAR_CORNER"]')).toHaveCount(0);
 
-  // 印を西へドラッグ → 辺に沿って動き、開口が角に接する位置（3m）で止まる
+  // 印を西へドラッグ → 辺に沿って動き、開口が頂点に接する位置（3m）で止まる
   const m = await page.getByTestId('entrance-handle').boundingBox();
   if (!m) throw new Error('entrance handle not found');
   await drag(
@@ -126,12 +137,31 @@ test('出入口は道路の辺にだけ置け、角に近いと警告し、道�
     { x: m.x + m.width / 2 - 160, y: m.y - 40 },
   );
   await expect(pos).toHaveValue('3.00');
-  await expect(page.locator('[data-code="ENTRANCE_NEAR_CORNER"]')).toBeVisible();
+  // 南西の頂点は隣地との境界（西の辺は道路ではない）なので、角としない
+  const nearCorner = page.locator('[data-code="ENTRANCE_NEAR_CORNER"]');
+  await expect(nearCorner).toHaveCount(0);
+
+  // 西の辺も道路にすると、南西の頂点は角地の角（自動で「交差点」）になり、警告が出る
+  await page.getByLabel('辺 4 は道路に接する').check();
+  const sw = page.getByLabel('頂点 1 は交差点・道路の曲がり角');
+  await expect(sw).toBeChecked();
+  await expect(sw).toBeDisabled();
+  await expect(nearCorner).toBeVisible();
 
   // 数値で位置を戻すと警告は消える
   await fillNumber(page, '出入口 1 の位置（辺の始点から中心まで）', '12');
   await expect(pos).toHaveValue('12.00');
-  await expect(page.locator('[data-code="ENTRANCE_NEAR_CORNER"]')).toHaveCount(0);
+  await expect(nearCorner).toHaveCount(0);
+
+  // 南東の頂点に手動で「交差点」の印を付ける：中心 24m → 開口の端から 3m で警告
+  await fillNumber(page, '出入口 1 の位置（辺の始点から中心まで）', '24');
+  await expect(nearCorner).toHaveCount(0);
+  const se = page.getByLabel('頂点 2 は交差点・道路の曲がり角');
+  await se.check();
+  await expect(nearCorner).toBeVisible();
+  await expect(nearCorner).toContainText('頂点 2');
+  await se.uncheck();
+  await expect(nearCorner).toHaveCount(0);
 
   // 道路の印を外すと、その辺の出入口は消える
   await page.getByLabel('辺 1 は道路に接する').uncheck();
@@ -185,4 +215,39 @@ test('除外エリア（数値の長方形・地図上の作図）とセット�
   await rows.nth(0).getByRole('button', { name: '削除' }).click();
   await expect(area).toHaveText('1,344.00 ㎡');
   expect(errors).toEqual([]);
+});
+
+test.describe('スマートフォンの画面', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('地図が上、パネルが下に並び、建物を指でドラッグして動かせる', async ({ page }) => {
+    const errors = watchErrors(page);
+    await stubGsi(page);
+    await createRectSite(page);
+    // 地図は画面の上半分に見えている
+    const mapBox = await page.getByTestId('map').boundingBox();
+    if (!mapBox) throw new Error('map not found');
+    expect(mapBox.width).toBeGreaterThan(300);
+    expect(mapBox.height).toBeGreaterThan(300);
+
+    await page.getByRole('button', { name: /コンビニ/ }).click();
+    const cx = page.getByLabel('建物の中心 x');
+    const x0 = Number(await cx.inputValue());
+    const label = await buildingLabelCenter(page);
+    // ラベルの少し下（建物の本体）を 1 本の指でつかんで右へ
+    const from = { x: label.x, y: label.y + 12 };
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] });
+    for (let i = 1; i <= 10; i++) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: from.x + 4 * i, y: from.y }],
+      });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect.poll(async () => Number(await cx.inputValue()) - x0).toBeGreaterThan(1);
+    // 地図は動いていない（敷地の面積も同じ）
+    await expect(page.getByTestId('site-area')).toHaveText('1,500.00 ㎡');
+    expect(errors).toEqual([]);
+  });
 });

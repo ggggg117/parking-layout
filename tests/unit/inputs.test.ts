@@ -16,10 +16,13 @@ import {
 } from '../../src/domain/building';
 import {
   clampEntranceT,
+  entranceCornerDistances,
   entranceGeometry,
   placeOnRoadEdge,
   projectOnSegment,
+  roadCornerVertices,
   snapToEdges,
+  turnAngleDeg,
 } from '../../src/domain/entrance';
 import { edgeSources, remapSiteRefs, vertexCorrespondence } from '../../src/domain/siteEdit';
 import { computeBuildable } from '../../src/layout/buildable';
@@ -46,7 +49,7 @@ function bld(patch: Partial<Building> = {}): Building {
     depthM: 18,
     rotationDeg: 0,
     entranceSide: 'front',
-    walkwayM: 1.5,
+    walkwayM: { front: 1.5, back: 1.5, left: 1.5, right: 1.5 },
     ...patch,
   };
 }
@@ -171,6 +174,54 @@ describe('出入口の幾何', () => {
     expect(entranceGeometry(ring, ent(7, 0.5))).toBeNull();
   });
 
+  it('角：道路の辺どうしが接する頂点と、「交差点」の印の頂点', () => {
+    expect([...roadCornerVertices(ring, [0], [], 1)]).toEqual([]);
+    expect([...roadCornerVertices(ring, [0, 1], [], 1)]).toEqual([1]);
+    expect([...roadCornerVertices(ring, [3, 0, 1], [], 1)].sort()).toEqual([0, 1]);
+    expect([...roadCornerVertices(ring, [0], [1], 1)]).toEqual([1]);
+    // 存在しない頂点の印は無視する
+    expect([...roadCornerVertices(ring, [], [9], 1)]).toEqual([]);
+  });
+
+  it('一直線の道路の辺に足した頂点は角としない', () => {
+    // 南の辺の中点（15, 0）に頂点を足した 5 角形。辺 0・1 が南の辺の前半・後半
+    const five: Ring = [
+      { x: 0, y: 0 },
+      { x: 15, y: 0 },
+      { x: 30, y: 0 },
+      { x: 30, y: 50 },
+      { x: 0, y: 50 },
+    ];
+    expect(turnAngleDeg(five, 1)).toBeCloseTo(0, 9);
+    expect(turnAngleDeg(five, 2)).toBeCloseTo(90, 9);
+    expect([...roadCornerVertices(five, [0, 1], [], 1)]).toEqual([]);
+    expect([...roadCornerVertices(five, [0, 1, 2], [], 1)]).toEqual([2]);
+  });
+
+  it('角までの長さは道路に沿って測り、道路の辺が途切れたらその向きには角がない', () => {
+    const five: Ring = [
+      { x: 0, y: 0 },
+      { x: 15, y: 0 },
+      { x: 30, y: 0 },
+      { x: 30, y: 50 },
+      { x: 0, y: 50 },
+    ];
+    // 南の辺（辺 0・1）と東の辺（辺 2）が道路。角は頂点 2（南東）
+    const roads = [0, 1, 2];
+    const corners = roadCornerVertices(five, roads, [], 1);
+    // 辺 0 の中心 10m（開口 7〜13m）：南東の角まで 2 + 15 = 17m。西へは道路が途切れる
+    const d = entranceCornerDistances(five, roads, corners, ent(0, 10 / 15));
+    expect(d?.end?.vertex).toBe(2);
+    expect(d?.end?.distanceM).toBeCloseTo(17, 9);
+    expect(d?.start).toBeNull();
+    // 西の頂点 0 に「交差点」の印を付けると、始点側にも角がある（開口の端から 7m）
+    const c2 = roadCornerVertices(five, roads, [0], 1);
+    expect(entranceCornerDistances(five, roads, c2, ent(0, 10 / 15))?.start).toEqual({
+      vertex: 0,
+      distanceM: expect.closeTo(7, 9) as unknown as number,
+    });
+  });
+
   it('地図のクリックで置く位置：いちばん近い道路の辺に吸着し、開口を辺に収める', () => {
     expect(placeOnRoadEdge(ring, [], { x: 15, y: -1 }, 6)).toBeNull();
     const mid = placeOnRoadEdge(ring, [0], { x: 15, y: -1 }, 6);
@@ -184,7 +235,7 @@ describe('出入口の幾何', () => {
   });
 });
 
-describe('頂点の変更に伴う、道路の辺と出入口の付け替え', () => {
+describe('頂点の変更に伴う、道路の辺・出入口・交差点の印の付け替え', () => {
   const ring = rect(0, 0, 30, 50);
 
   it('頂点を動かしただけなら、辺の番号は変わらない', () => {
@@ -233,6 +284,21 @@ describe('頂点の変更に伴う、道路の辺と出入口の付け替え', (
     expect(r.entrances[0]?.edgeIndex).toBe(3);
   });
 
+  it('「交差点」の印は頂点について動く。追加した頂点には付かず、削除した頂点の印は消える', () => {
+    const inserted: Ring = [ring[0] as Vec2, { x: 15, y: 0 }, ...ring.slice(1)];
+    // 頂点 1・2 に印 → 追加後は頂点 2・3
+    expect(remapSiteRefs(ring, inserted, [], [], [1, 2]).intersectionVertices).toEqual([2, 3]);
+    // 頂点を動かしただけなら変わらない
+    const moved = ring.map((v, i) => (i === 2 ? { x: 35, y: 55 } : v));
+    expect(remapSiteRefs(ring, moved, [], [], [0, 2]).intersectionVertices).toEqual([0, 2]);
+    // 印の付いた頂点 1（追加した頂点）を削除すると、その印は消え、後ろの番号が詰まる
+    expect(remapSiteRefs(inserted, ring, [], [], [1, 3]).intersectionVertices).toEqual([2]);
+    // 描き直しでは消える
+    expect(
+      remapSiteRefs(ring, rect(100, 100, 5, 5).concat([{ x: 1, y: 1 }]), [], [], [1]),
+    ).toMatchObject({ intersectionVertices: [] });
+  });
+
   it('頂点を動かしても、出入口は地上の位置を保つ（辺の上に射影し直す）', () => {
     // 辺 0 を 30m → 40m に伸ばす（頂点 1 を右へ）
     const longer = ring.map((v, i) => (i === 1 ? { x: 40, y: 0 } : v));
@@ -273,23 +339,44 @@ describe('入力の確認（警告）', () => {
     expect(codes(p)).toContain('NO_ENTRANCE');
   });
 
-  it('角から 5m 未満の出入口を警告する（開口の端から測る）', () => {
+  // 30m × 50m の長方形。辺 0 = 南、1 = 東、2 = 北、3 = 西。頂点 0 = 南西、1 = 南東
+  it('道路の辺が隣地との境界で終わる頂点は、角としない（警告しない）', () => {
     const p = project({});
     p.site = { ...(p.site as NonNullable<Project['site']>), roadEdges: [0] };
+    p.entrances = [ent(0, 3 / 30)]; // 開口が南西の頂点に接する
+    expect(codes(p)).not.toContain('ENTRANCE_NEAR_CORNER');
+  });
+
+  it('角地の角（道路の辺どうしが接する頂点）から 5m 未満を警告する（開口の端から測る）', () => {
+    const p = project({});
+    // 南と西が道路 → 頂点 0（南西）が角。頂点 1（南東）は隣地との境界
+    p.site = { ...(p.site as NonNullable<Project['site']>), roadEdges: [0, 3] };
     // 中心 7.9m、幅 6m → 端は 4.9m
     p.entrances = [ent(0, 7.9 / 30)];
     expect(codes(p)).toContain('ENTRANCE_NEAR_CORNER');
     // 中心 8.1m → 端は 5.1m
     p.entrances = [ent(0, 8.1 / 30)];
     expect(codes(p)).not.toContain('ENTRANCE_NEAR_CORNER');
-    // 終点側の角：中心 22.1m → 端は 25.1m、角まで 4.9m
+    // 終点側（南東）は角ではない：中心 27m → 角まで 0m でも警告しない
+    p.entrances = [ent(0, 27 / 30)];
+    expect(codes(p)).not.toContain('ENTRANCE_NEAR_CORNER');
+  });
+
+  it('手動の「交差点」の印を付けた頂点も角とする', () => {
+    const p = project({});
+    const site = p.site as NonNullable<Project['site']>;
+    p.site = { ...site, roadEdges: [0], intersectionVertices: [1] };
+    // 終点側（南東、頂点 1）：中心 22.1m → 端は 25.1m、角まで 4.9m
     p.entrances = [ent(0, 22.1 / 30)];
     expect(codes(p)).toContain('ENTRANCE_NEAR_CORNER');
+    // 始点側（南西、頂点 0）は印がないので警告しない
+    p.entrances = [ent(0, 3 / 30)];
+    expect(codes(p)).not.toContain('ENTRANCE_NEAR_CORNER');
   });
 
   it('角からの距離の基準は設定で変えられる', () => {
     const p = project({});
-    p.site = { ...(p.site as NonNullable<Project['site']>), roadEdges: [0] };
+    p.site = { ...(p.site as NonNullable<Project['site']>), roadEdges: [0, 3] };
     p.entrances = [ent(0, 7.9 / 30)];
     const b = computeBuildable({ site: p.site, building: null, exclusions: [] }, std);
     const loose = resolveStandards({ entranceMinDistFromCornerM: 4 });

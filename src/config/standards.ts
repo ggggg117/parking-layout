@@ -42,7 +42,12 @@ export interface Standards {
   entranceMinDistFromCornerM: number;
   parkingAct: { thresholdM2: number };
   buildable: { minFragmentM2: number };
-  defaults: { setbackM: number; walkwayM: number };
+  defaults: {
+    setbackM: number;
+    walkwayM: { front: number; back: number; left: number; right: number };
+  };
+  /** 道路の辺どうしが接する頂点を「角」とみなす、曲がりの角度の下限 [°] */
+  roadCornerMinTurnDeg: number;
 }
 
 /** 令和 6 年改正後の移動等円滑化基準（令第18条）による必要数【確認済み】 */
@@ -96,16 +101,21 @@ export const STANDARDS = {
   // 転回スペースの車路方向の長さ [m]。奥行きは区画の奥行きと同じ。仕様に値がないため仮の値。TODO: 要確認
   turnaround: { lengthM: 5.0 },
   keiRatioDefault: 0.0,
-  // 駐車場法施行令 第7条：交差点の側端から 5m 以内の道路の部分に出入口を設けない。TODO: 要原典確認
+  // 駐車場法施行令 第7条：交差点の側端・道路のまがりかどから 5m 以内の道路の部分に出入口を設けない。
+  // 「角」は、道路の辺どうしが接する頂点（角地の角）と、手動で「交差点」の印を付けた頂点（M2 の確認）。
+  // 道路に沿って測る。TODO: 要原典確認
   entranceMinDistFromCornerM: 5.0,
+  // 道路の辺どうしが接する頂点でも、ほぼ一直線（曲がりがこの角度未満）なら角としない
+  // （直線の道路の辺に頂点を足しただけの場合）。仕様に値がないため仮の値。TODO: 要確認
+  roadCornerMinTurnDeg: 1.0,
   // 駐車場法：駐車の用に供する部分（区画＋車路）が 500㎡ 以上で技術基準がかかり、
   // さらに料金を徴収する場合は届出が要る【確認済み】（DECISIONS Q9）
   parkingAct: { thresholdM2: 500 },
   // 配置可能領域（仕様 7.1）：面積がこれ未満の破片は捨てる [m²]。仕様の値
   buildable: { minFragmentM2: 1.0 },
   // 入力の既定値 [m]。セットバックは 0（敷地の境界まで使える）。
-  // 建物の周囲の歩行帯は仕様に値がないため仮の値。TODO: 要確認
-  defaults: { setbackM: 0, walkwayM: 1.5 },
+  // 建物の周囲の歩行帯は面ごと。正面 2.0m、側面・背面 1.0m（M2 の確認。どちらも仮の値）。TODO: 要確認
+  defaults: { setbackM: 0, walkwayM: { front: 2.0, back: 1.0, left: 1.0, right: 1.0 } },
 } as const satisfies Standards;
 
 export type DeepPartial<T> = {

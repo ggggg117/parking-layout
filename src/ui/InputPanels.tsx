@@ -30,6 +30,9 @@ const SIDE_LABEL: Record<BuildingSide, string> = {
   right: '右',
 };
 
+/** 歩行帯の入力欄の並び */
+const WALKWAY_SIDES: readonly BuildingSide[] = ['front', 'right', 'back', 'left'];
+
 const KIND_LABEL: Record<Entrance['kind'], string> = {
   both: '入出庫',
   in: '入庫のみ',
@@ -61,7 +64,7 @@ function BuildingPanel() {
             type="button"
             className="small-btn"
             onClick={() => placeBuildingPreset(p, std)}
-            title={`幅 ${p.widthM} m × 奥行き ${p.depthM} m`}
+            title={`間口 ${p.widthM} m × 奥行き ${p.depthM} m`}
           >
             {p.label} {p.widthM}×{p.depthM}
           </button>
@@ -76,13 +79,13 @@ function BuildingPanel() {
           <table className="grid form" data-testid="building-table">
             <tbody>
               <tr>
-                <th>幅（正面の辺）[m]</th>
+                <th>間口（正面の辺）[m]</th>
                 <td>
                   <NumberField
                     value={b.widthM}
                     digits={2}
                     min={0.1}
-                    ariaLabel="建物の幅"
+                    ariaLabel="建物の間口"
                     onCommit={accept((v) => update({ widthM: v }))}
                   />
                 </td>
@@ -148,18 +151,20 @@ function BuildingPanel() {
                   </select>
                 </td>
               </tr>
-              <tr>
-                <th>周囲の歩行帯 [m]</th>
-                <td>
-                  <NumberField
-                    value={b.walkwayM}
-                    digits={2}
-                    min={0}
-                    ariaLabel="建物の周囲の歩行帯"
-                    onCommit={accept((v) => update({ walkwayM: v }))}
-                  />
-                </td>
-              </tr>
+              {WALKWAY_SIDES.map((side) => (
+                <tr key={side}>
+                  <th>歩行帯：{SIDE_LABEL[side]} [m]</th>
+                  <td>
+                    <NumberField
+                      value={b.walkwayM[side]}
+                      digits={2}
+                      min={0}
+                      ariaLabel={`建物の歩行帯（${SIDE_LABEL[side]}）`}
+                      onCommit={accept((v) => update({ walkwayM: { ...b.walkwayM, [side]: v } }))}
+                    />
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
           <p className="small">建物の面積 {formatArea(buildingAreaM2(b))}</p>
@@ -169,7 +174,7 @@ function BuildingPanel() {
               className="small-btn"
               onClick={() => update({ widthM: b.depthM, depthM: b.widthM })}
             >
-              幅と奥行きを入れ替える
+              間口と奥行きを入れ替える
             </button>
             <button
               type="button"

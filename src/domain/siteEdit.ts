@@ -1,5 +1,6 @@
 /**
- * 敷地の頂点列が変わったときに、辺を参照しているもの（道路に接する辺、出入口）を付け替える（純粋関数）。
+ * 敷地の頂点列が変わったときに、辺と頂点を参照しているもの（道路に接する辺、出入口、
+ * 「交差点」の印）を付け替える（純粋関数）。
  *
  * 対応できる変化は、頂点を動かす（頂点数が同じ）、頂点を 1 つ追加する、頂点を 1 つ削除する、の 3 つ。
  * 地図上の編集（Terra Draw）とパネルの編集は、どれも 1 回にこのどれか 1 つしか起こさない。
@@ -71,23 +72,35 @@ export function edgeSources(oldRing: Ring, newRing: Ring): EdgeSources | null {
 
 export interface RemapResult {
   roadEdges: number[];
+  /** 「交差点」の印。追加された頂点には付けず、削除された頂点の印は消える */
+  intersectionVertices: number[];
   entrances: Entrance[];
   /** 付け替えられずに消えた出入口 */
   removed: Entrance[];
 }
 
 /**
- * 敷地の頂点列が oldRing から newRing に変わったときの、道路の辺と出入口の付け替え。
- * 対応が取れない変化なら、道路の辺も出入口もすべて消す。
+ * 敷地の頂点列が oldRing から newRing に変わったときの、道路の辺・出入口・「交差点」の印の付け替え。
+ * 対応が取れない変化なら、すべて消す。
  */
 export function remapSiteRefs(
   oldRing: Ring,
   newRing: Ring,
   roadEdges: readonly number[],
   entrances: readonly Entrance[],
+  intersectionVertices: readonly number[] = [],
 ): RemapResult {
   const sources = edgeSources(oldRing, newRing);
-  if (!sources) return { roadEdges: [], entrances: [], removed: [...entrances] };
+  const corr = vertexCorrespondence(oldRing, newRing);
+  if (!sources || !corr) {
+    return { roadEdges: [], intersectionVertices: [], entrances: [], removed: [...entrances] };
+  }
+
+  const marked = new Set(intersectionVertices);
+  const newMarked: number[] = [];
+  corr.forEach((oldV, j) => {
+    if (oldV >= 0 && marked.has(oldV)) newMarked.push(j);
+  });
 
   const road = new Set(roadEdges);
   const newRoad: number[] = [];
@@ -120,5 +133,5 @@ export function remapSiteRefs(
     }
     kept.push({ ...e, edgeIndex: found.edgeIndex, t: found.t });
   }
-  return { roadEdges: newRoad, entrances: kept, removed };
+  return { roadEdges: newRoad, intersectionVertices: newMarked, entrances: kept, removed };
 }

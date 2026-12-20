@@ -403,3 +403,34 @@ table.grid tr.selected td {
   font-weight: 700;
   margin-right: 4px;
 }
+
+/* 交差点・道路の曲がり角とみなす頂点 */
+table.grid tr.corner td:first-child {
+  color: #d6336c;
+  font-weight: 700;
+}
+
+/* スマートフォンなど幅の狭い画面：地図を上、パネルを下に並べる */
+@media (max-width: 800px) {
+  .main {
+    flex-direction: column;
+  }
+
+  .map-wrap {
+    flex: none;
+    height: 55vh;
+  }
+
+  .panel {
+    width: auto;
+    flex: 1;
+    min-height: 0;
+    border-left: none;
+    border-top: 1px solid var(--line);
+  }
+
+  .map-hint {
+    max-width: 90%;
+    white-space: normal;
+  }
+}

@@ -19,7 +19,7 @@ import {
 import { siteMetrics, type SiteMetricsResult } from '../geo/siteMetrics';
 import type { Building, PlaneZone, PolygonM, Ring } from '../domain/types';
 import { buildingAxes, buildingEntrancePoint, rotationFacing } from '../domain/building';
-import { entranceGeometry } from '../domain/entrance';
+import { entranceGeometry, roadCornerVertices } from '../domain/entrance';
 import { add, scale, sub } from '../geo/vec';
 import { useProjectStore } from '../store/projectStore';
 import { useUiStore, type Basemap } from '../store/uiStore';
@@ -35,14 +35,14 @@ import {
 } from './siteActions';
 import { moveEntranceTo, placeEntranceAt, roundRotation, setPlacingEntrance } from './inputActions';
 import { BUILDING_FILL_LAYER, OverlayLayers, type OverlayData } from './overlayLayers';
-import { currentStandards, useBuildable } from './derived';
+import { currentStandards, useBuildable, useStandards } from './derived';
 import { formatArea, formatDeg, formatLength } from './format';
 
 /** 回転のハンドルを置く、建物の正面からの距離 [m]（画面の操作用。基準値ではない） */
 const ROTATE_HANDLE_MIN_M = 5;
 const ROTATE_HANDLE_DEPTH_RATIO = 0.3;
-/** 新しい敷地が画面に対してこの割合より小さければ、敷地に寄せる */
-const FIT_MIN_RATIO = 0.2;
+/** 新しい敷地の縦・横の大きい方が、画面上でこの大きさ [px] より小さければ、敷地に寄せる */
+const FIT_MIN_PX = 160;
 
 function buildLabels(m: SiteMetricsResult, zone: PlaneZone, closed: boolean): MapLabel[] {
   const labels: MapLabel[] = [];
@@ -123,6 +123,7 @@ export function MapView() {
   const entrances = useProjectStore((s) => s.project.entrances);
   const exclusions = useProjectStore((s) => s.project.exclusions);
   const buildable = useBuildable();
+  const std = useStandards();
 
   // 地図と Terra Draw を 1 回だけ作る
   useEffect(() => {
@@ -166,24 +167,53 @@ export function MapView() {
     m.on('mouseleave', BUILDING_FILL_LAYER, () => {
       m.getCanvas().style.cursor = '';
     });
-    m.on('mousedown', BUILDING_FILL_LAYER, (e) => {
+    /** 建物のドラッグを始める。始められなければ null。返す関数は、指・マウスの位置で建物を動かす */
+    const beginBuildingDrag = (at: maplibregl.LngLat): ((ll: maplibregl.LngLat) => void) | null => {
       const ui = useUiStore.getState();
       const st = useProjectStore.getState();
       const b = st.project.building;
       const s = st.project.site;
-      if (ui.drawMode === 'drawing' || ui.placing !== 'none' || !b || !s) return;
-      e.preventDefault(); // 地図を動かさない
+      if (ui.drawMode === 'drawing' || ui.placing !== 'none' || !b || !s) return null;
       const zone = s.epsgZone;
-      const start = toPlane([e.lngLat.lng, e.lngLat.lat], zone);
+      const start = toPlane([at.lng, at.lat], zone);
       const c0 = b.center;
-      const onMove = (ev: maplibregl.MapMouseEvent) => {
-        const p = toPlane([ev.lngLat.lng, ev.lngLat.lat], zone);
+      return (ll) => {
+        const p = toPlane([ll.lng, ll.lat], zone);
         useProjectStore.getState().updateBuilding({ center: add(c0, sub(p, start)) });
       };
+    };
+    m.on('mousedown', BUILDING_FILL_LAYER, (e) => {
+      const moveTo = beginBuildingDrag(e.lngLat);
+      if (!moveTo) return;
+      e.preventDefault(); // 地図を動かさない
+      const onMove = (ev: maplibregl.MapMouseEvent) => moveTo(ev.lngLat);
       m.on('mousemove', onMove);
       m.once('mouseup', () => {
         m.off('mousemove', onMove);
       });
+    });
+    // タッチ：1 本の指で建物をつかんだときだけ動かす（2 本の指の拡大・縮小は地図に任せる）
+    m.on('touchstart', BUILDING_FILL_LAYER, (e) => {
+      if (e.points.length !== 1) return;
+      const moveTo = beginBuildingDrag(e.lngLat);
+      if (!moveTo) return;
+      e.preventDefault(); // 地図を動かさない
+      const onMove = (ev: maplibregl.MapTouchEvent) => {
+        if (ev.points.length !== 1) {
+          end();
+          return;
+        }
+        ev.preventDefault();
+        moveTo(ev.lngLat);
+      };
+      const end = () => {
+        m.off('touchmove', onMove);
+        m.off('touchend', end);
+        m.off('touchcancel', end);
+      };
+      m.on('touchmove', onMove);
+      m.on('touchend', end);
+      m.on('touchcancel', end);
     });
 
     // 出入口を置くモードのクリック
@@ -268,10 +298,7 @@ export function MapView() {
       for (const p of siteLngLats) b.extend(p);
       const sw = map.project(b.getSouthWest());
       const ne = map.project(b.getNorthEast());
-      const canvas = map.getCanvas();
-      const tooSmall =
-        Math.abs(ne.x - sw.x) < canvas.clientWidth * FIT_MIN_RATIO &&
-        Math.abs(ne.y - sw.y) < canvas.clientHeight * FIT_MIN_RATIO;
+      const tooSmall = Math.max(Math.abs(ne.x - sw.x), Math.abs(ne.y - sw.y)) < FIT_MIN_PX;
       if (!map.getBounds().contains(b.getCenter()) || tooSmall) {
         map.fitBounds(b, { padding: 80, maxZoom: 19 });
       }
@@ -321,6 +348,7 @@ export function MapView() {
         walkway: null,
         building: null,
         buildingEntrance: null,
+        corners: [],
         entrances: [],
         showBuildable,
       });
@@ -337,6 +365,17 @@ export function MapView() {
           : null,
       building: buildable.building ? ringsToLngLat([buildable.building], z) : null,
       buildingEntrance: building ? toLngLat(buildingEntrancePoint(building), z) : null,
+      corners: [
+        ...roadCornerVertices(
+          site.boundary.outer,
+          site.roadEdges,
+          site.intersectionVertices,
+          std.roadCornerMinTurnDeg,
+        ),
+      ].flatMap((v) => {
+        const p = site.boundary.outer[v];
+        return p ? [toLngLat(p, z)] : [];
+      }),
       entrances: entrances.flatMap((e) => {
         const g = entranceGeometry(site.boundary.outer, e);
         return g
@@ -346,7 +385,7 @@ export function MapView() {
       showBuildable,
     };
     ov.update(data);
-  }, [ready, site, building, entrances, buildable, showBuildable]);
+  }, [ready, site, building, entrances, buildable, showBuildable, std]);
 
   // 建物の回転のハンドル
   useEffect(() => {

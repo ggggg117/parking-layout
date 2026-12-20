@@ -3,10 +3,11 @@
  *
  * 出入口は敷地の辺（道路に接する辺）の上にあり、t は辺の始点からの位置（0〜1）、
  * widthM は開口の幅。開口が辺からはみ出さないように、中心の位置を辺の内側に収める。
+ * 角（交差点の側端・道路のまがりかど）までの長さは、道路に沿って測る。
  */
 
 import type { Entrance, Ring } from './types';
-import { add, distance, dot, scale, sub, type Vec2 } from '../geo/vec';
+import { add, cross, distance, dot, radToDeg, scale, sub, type Vec2 } from '../geo/vec';
 
 /** 点 p を線分 ab に射影する。t は a からの位置（0〜1 に収める） */
 export function projectOnSegment(
@@ -124,4 +125,94 @@ export function placeOnRoadEdge(
   const ends = edgeEnds(ring, s.edgeIndex);
   if (!ends) return null;
   return { edgeIndex: s.edgeIndex, t: clampEntranceT(distance(ends[0], ends[1]), widthM, s.t) };
+}
+
+/** 頂点 v での曲がりの角度 [°]（0 = 一直線、90 = 直角に曲がる） */
+export function turnAngleDeg(ring: Ring, v: number): number {
+  const n = ring.length;
+  const prev = ring[(v - 1 + n) % n];
+  const cur = ring[v];
+  const next = ring[(v + 1) % n];
+  if (!prev || !cur || !next) return 0;
+  const a = sub(cur, prev);
+  const b = sub(next, cur);
+  return Math.abs(radToDeg(Math.atan2(cross(a, b), dot(a, b))));
+}
+
+/**
+ * 出入口の判定に使う「角」の頂点（駐車場法施行令 第7条の「交差点の側端・道路のまがりかど」）。
+ * - 道路の辺どうしが接する頂点（角地の角）。ただし、ほぼ一直線（曲がりが minTurnDeg 未満）の頂点は除く
+ * - 手動で「交差点」の印を付けた頂点
+ * 道路の辺が隣地との境界で終わる頂点は、印がなければ角としない。
+ */
+export function roadCornerVertices(
+  ring: Ring,
+  roadEdges: readonly number[],
+  intersectionVertices: readonly number[],
+  minTurnDeg: number,
+): Set<number> {
+  const n = ring.length;
+  const road = new Set(roadEdges);
+  const out = new Set<number>();
+  for (let v = 0; v < n; v++) {
+    const before = (v - 1 + n) % n; // 頂点 v で終わる辺
+    if (road.has(before) && road.has(v) && turnAngleDeg(ring, v) >= minTurnDeg) out.add(v);
+  }
+  for (const v of intersectionVertices) if (v >= 0 && v < n) out.add(v);
+  return out;
+}
+
+export interface CornerDistance {
+  vertex: number;
+  /** 開口の端から角まで、道路に沿って測った長さ [m] */
+  distanceM: number;
+}
+
+/**
+ * 出入口の開口の両端から、道路に沿っていちばん近い角までの長さ。
+ * 開口の始点の側は辺を逆向きに、終点の側は順向きにたどる。道路の辺が続くあいだだけたどり、
+ * 道路の辺が途切れたら（隣地との境界）、その向きには角がない（null）。
+ */
+export function entranceCornerDistances(
+  ring: Ring,
+  roadEdges: readonly number[],
+  corners: ReadonlySet<number>,
+  e: Entrance,
+): { start: CornerDistance | null; end: CornerDistance | null } | null {
+  const g = entranceGeometry(ring, e);
+  if (!g) return null;
+  const n = ring.length;
+  const road = new Set(roadEdges);
+  const edgeLen = (i: number): number => {
+    const ends = edgeEnds(ring, i);
+    return ends ? distance(ends[0], ends[1]) : 0;
+  };
+
+  let start: CornerDistance | null = null;
+  let d = g.distToStartCornerM;
+  let v = e.edgeIndex;
+  for (let k = 0; k < n; k++) {
+    if (corners.has(v)) {
+      start = { vertex: v, distanceM: d };
+      break;
+    }
+    const prev = (v - 1 + n) % n;
+    if (!road.has(prev)) break;
+    d += edgeLen(prev);
+    v = prev;
+  }
+
+  let end: CornerDistance | null = null;
+  d = g.distToEndCornerM;
+  v = (e.edgeIndex + 1) % n;
+  for (let k = 0; k < n; k++) {
+    if (corners.has(v)) {
+      end = { vertex: v, distanceM: d };
+      break;
+    }
+    if (!road.has(v)) break;
+    d += edgeLen(v);
+    v = (v + 1) % n;
+  }
+  return { start, end };
 }
