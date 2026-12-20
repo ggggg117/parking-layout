@@ -28,6 +28,8 @@ export interface FixtureCase {
 /** M4 の期待値：手計算の最良案（コネクタ・行き止まり・車いす使用者用区画を含む完全評価の台数） */
 export interface FixtureSearch {
   handBest: { params: CandidateParams; total: number };
+  /** 角度付きの案の手計算（一方通行の向きを網全体から決めたときの台数。DECISIONS M4-Q1） */
+  handAngled?: Array<{ params: CandidateParams; total: number }>;
 }
 
 interface FixtureFile {

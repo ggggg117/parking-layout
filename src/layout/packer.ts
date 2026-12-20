@@ -80,6 +80,8 @@ export interface PackedRow {
   spec: RowSpec;
   /** 向いている主車路（aisleStrips の番号） */
   faced: AisleStrip;
+  /** 向いている主車路の区間ごとの進行方向（aisleFree(faced.ya) の順。区画の傾きに使う） */
+  pieceDirs: AisleDir[];
   /** 2 本の主車路の間の列なら、その組の横断車路の帯（列の座標系） */
   baseObstacles: Ring[];
 }
@@ -107,6 +109,8 @@ export type SlotKind = 'standard' | 'accessible';
 export interface RowInterval {
   iv: Interval;
   slots: SlotKind[];
+  /** 向いている主車路の区間の進行方向（区画の傾き） */
+  dir: AisleDir;
 }
 
 export interface RowLayout {
@@ -219,8 +223,9 @@ export function frameIsland(
   for (const s of aisleStrips) {
     const ym = (s.ya + s.yb) / 2;
     ctx.aisleFree(s.ya).forEach(([l, r], j) => {
+      const key = mainAisleKey(islandKey, s.index, j);
       aisles.push({
-        key: mainAisleKey(islandKey, s.index, j),
+        key,
         kind: 'main',
         centerline: [toWorld({ x: l, y: ym }), toWorld({ x: r, y: ym })],
         widthM: aisle.widthM,
@@ -244,8 +249,9 @@ export function frameIsland(
       const [p0, p1] = b.ring as [Vec2, Vec2, Vec2, Vec2];
       const cx = (p0.x + p1.x) / 2;
       const downstream = (b.side === 'end') === (lo.dir === 1);
+      const key = `${islandKey}-c${lo.index}-${j}`;
       aisles.push({
-        key: `${islandKey}-c${lo.index}-${j}`,
+        key,
         kind: 'cross',
         centerline: [toWorld({ x: cx, y: yLo }), toWorld({ x: cx, y: yHi })],
         widthM: cross.widthM,
@@ -264,11 +270,13 @@ export function frameIsland(
     const between =
       (row.face === 'below' && row.aisleIndex + 1 < aisleStrips.length) ||
       (row.face === 'above' && row.aisleIndex > 0);
+    const pieceDirs = ctx.aisleFree(faced.ya).map(() => faced.dir);
     rows.push({
       key: `${islandKey}-r${row.index}`,
       strip: row,
       spec: { ya: row.ya, face: row.face, dir: faced.dir },
       faced,
+      pieceDirs,
       baseObstacles: between ? (bandsBetween.get(lowerIndex) ?? []) : [],
     });
   }
@@ -292,6 +300,30 @@ export function frameIsland(
 }
 
 /**
+ * 一方通行の向きだけを変えた島の枠（形は同じ）。網全体から決めた向き（orientation.ts）を当てはめる
+ *
+ * @param dirs 車路のキーごとの進行方向。ないキーは今の向きのまま
+ */
+export function redirectFrame(
+  frame: IslandFrame,
+  dirs: ReadonlyMap<string, AisleDir>,
+): IslandFrame {
+  return {
+    ...frame,
+    aisles: frame.aisles.map((a) => {
+      const d = a.oneWay ? dirs.get(a.key) : undefined;
+      return d === undefined ? a : { ...a, direction: d };
+    }),
+    rows: frame.rows.map((row) => ({
+      ...row,
+      pieceDirs: row.pieceDirs.map(
+        (d, j) => dirs.get(mainAisleKey(frame.key, row.faced.index, j)) ?? d,
+      ),
+    })),
+  };
+}
+
+/**
  * 列の区画を置ける区間と、各区間の区画（すべて標準の区画）。
  *
  * @param extraObstacles 追加の障害物（列の座標系の凸多角形。コネクタ・転回スペース・隅切り）
@@ -305,26 +337,52 @@ export function layoutRow(
   allowed?: ReadonlyMap<string, readonly Interval[]>,
 ): RowLayout {
   const obstacles = [...row.baseObstacles, ...extraObstacles];
-  let ivs = frame.ctx.rowFree(row.spec, obstacles);
-  if (allowed && allowed.size > 0) {
-    const segs = frame.ctx.aisleFree(row.faced.ya);
-    const ok: Interval[] = [];
-    segs.forEach((sg, j) => {
-      const a = allowed.get(mainAisleKey(frame.key, row.faced.index, j));
-      if (a === undefined) ok.push(sg);
-      else ok.push(...intersectIntervals([sg], mergeIntervals(a)));
-    });
-    ivs = intersectIntervals(ivs, mergeIntervals(ok));
+  const segs = frame.ctx.aisleFree(row.faced.ya);
+  // 主車路の区間ごとに、区画を面させてよい範囲と進行方向（区画の傾き）
+  const pieces = segs.map((sg, j) => {
+    const a = allowed?.get(mainAisleKey(frame.key, row.faced.index, j));
+    const ok = a === undefined ? [sg] : intersectIntervals([sg], mergeIntervals(a));
+    return { ok, dir: row.pieceDirs[j] ?? row.spec.dir };
+  });
+  const dirs = [...new Set(pieces.map((pc) => pc.dir))];
+  if (dirs.length === 0) dirs.push(row.spec.dir);
+  const parts: { iv: Interval; dir: AisleDir }[] = [];
+  for (const dir of dirs) {
+    const free = frame.ctx.rowFree({ ...row.spec, dir }, obstacles);
+    const ok = mergeIntervals(pieces.filter((pc) => pc.dir === dir).flatMap((pc) => pc.ok));
+    for (const iv of intersectIntervals(free, ok)) parts.push({ iv, dir });
   }
+  parts.sort((p, q) => p.iv[0] - q.iv[0]);
+  trimConverging(parts, frame.dims.D * frame.dims.cot);
   const P = frame.dims.P;
   return {
     row,
     obstacles,
-    intervals: ivs.map((iv) => {
-      const n = Math.max(0, Math.floor((iv[1] - iv[0] + EPS_M) / P));
-      return { iv, slots: Array.from({ length: n }, (): SlotKind => 'standard') };
-    }),
+    intervals: parts
+      .filter((pt) => pt.iv[1] - pt.iv[0] > EPS_M)
+      .map(({ iv, dir }) => {
+        const n = Math.max(0, Math.floor((iv[1] - iv[0] + EPS_M) / P));
+        return { iv, dir, slots: Array.from({ length: n }, (): SlotKind => 'standard') };
+      }),
   };
+}
+
+/**
+ * 向きの違う隣の区間の区画が重ならないように縮める。区画の奥の辺は進行方向へ shift ずれるので、
+ * 区間 [x0, x1] の区画が占める x の範囲は [x0 + min(0, dir·shift), x1 + max(0, dir·shift)]。
+ * 左の区間が +x 向き、右の区間が −x 向きのとき（奥で近づくとき）だけ縮める（両方から半分ずつ）
+ */
+function trimConverging(parts: { iv: Interval; dir: AisleDir }[], shift: number): void {
+  if (shift <= EPS_M) return;
+  for (let i = 0; i + 1 < parts.length; i++) {
+    const l = parts[i] as { iv: Interval; dir: AisleDir };
+    const r = parts[i + 1] as { iv: Interval; dir: AisleDir };
+    if (l.dir !== 1 || r.dir !== -1) continue;
+    const need = 2 * shift - (r.iv[0] - l.iv[1]);
+    if (need <= 0) continue;
+    l.iv = [l.iv[0], Math.max(l.iv[0], l.iv[1] - need / 2)];
+    r.iv = [Math.min(r.iv[1], r.iv[0] + need / 2), r.iv[1]];
+  }
 }
 
 /** 区画の幅（せん断後の x' で測った幅） */
@@ -391,13 +449,14 @@ export function rowStalls(
       let fx1: number;
       let angleDeg: StallAngle = frame.angleDeg;
       if (kind === 'standard') {
-        local = stallPolygon(u0, strip.yFront, yBack, strip.slope, d.P);
+        const slope = strip.face === 'below' ? ri.dir * d.cot : -ri.dir * d.cot;
+        local = stallPolygon(u0, strip.yFront, yBack, slope, d.P);
         fx0 = u0;
         fx1 = u0 + d.P;
       } else {
         // 車いす使用者用区画：90° の W × L の長方形（DECISIONS Q5）
         const { W, L } = frame.accessible;
-        const X = row.spec.dir === 1 ? u0 + L * d.cot : u0;
+        const X = ri.dir === 1 ? u0 + L * d.cot : u0;
         const y2 = strip.yFront + towardBack * L;
         local = [
           { x: X, y: Math.min(strip.yFront, y2) },

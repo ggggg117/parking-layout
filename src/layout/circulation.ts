@@ -15,7 +15,7 @@ import type { Standards } from '../config/standards';
 import type { Ring } from '../domain/types';
 import { EPS_M, add, cross, distance, dot, normalize, scale, sub, type Vec2 } from '../geo/vec';
 import { edgeUsable, reachability, type GEdge, type Graph } from './graph';
-import { mergeIntervals, type Interval } from './intervals';
+import { intersectIntervals, mergeIntervals, type Interval } from './intervals';
 
 export interface GraphAnalysis {
   fromEntry: boolean[];
@@ -67,6 +67,33 @@ export function usableRanges(g: Graph, an: GraphAnalysis): Map<string, Interval[
   const out = new Map<string, Interval[]>();
   for (const [k, v] of raw) out.set(k, mergeIntervals(v));
   return out;
+}
+
+/**
+ * 車路の、交わる車路の帯の外にある長さ（区画を面させられる長さの目安。DECISIONS M4-Q1）。
+ * 交点ごとに、交わる車路の最大の幅の帯 [s − w/2, s + w/2] を除く
+ */
+export function aisleFrontage(g: Graph, aisleId: string): number {
+  const own: Interval[] = [];
+  const bands: Interval[] = [];
+  g.edges.forEach((e) => {
+    if (e.aisleId !== aisleId) return;
+    own.push([e.s0, e.s1]);
+    for (const [n, s] of [
+      [e.a, e.s0],
+      [e.b, e.s1],
+    ] as const) {
+      let w = 0;
+      for (const ej of g.adj[n] as number[]) {
+        const f = g.edges[ej] as GEdge;
+        if (f.aisleId !== aisleId) w = Math.max(w, f.widthM);
+      }
+      if (w > 0) bands.push([s - w / 2, s + w / 2]);
+    }
+  });
+  const len = (ivs: readonly Interval[]): number => ivs.reduce((t, [a, b]) => t + (b - a), 0);
+  const mine = mergeIntervals(own);
+  return len(mine) - len(intersectIntervals(mine, mergeIntervals(bands)));
 }
 
 export interface DeadEnd {
