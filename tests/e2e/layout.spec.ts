@@ -1,5 +1,5 @@
 /**
- * M4 の E2E：探索（Worker）・案の比較・集計・地図の区画の番号。
+ * M4 の E2E：探索（Worker）・案の比較・集計・地図の区画の番号・一方通行の向き（M4-Q1）。
  * 敷地は数値で作図した 30m（東西）× 50m（南北）の長方形（1,500㎡）で、南の辺が道路、
  * 出入口は南の辺の中央。固定ケース rect_30x50（tests/fixtures/README.md の M4 の節）と同じ条件で、
  * 手計算の最良は 53 台。
@@ -192,6 +192,31 @@ test('駐車場法の警告は面積と有料／無料で切り替わり、建�
   await expect(total(page)).toHaveText(String(n));
   await expect(page.locator('.map-label.stall-number')).toHaveCount(0);
   await expect(page.locator('.map-label.area')).toHaveCount(1);
+
+  expect(errors).toEqual([]);
+});
+
+test('中央にコンビニを置いても、60° だけで探索すると一方通行の案が出る（建物のまわりを回る）', async ({
+  page,
+}) => {
+  const errors = watchErrors(page);
+  await stubGsi(page);
+  await createRectSite(page);
+  await addSouthEntrance(page);
+  // コンビニのプリセットは敷地の中央に置く（固定ケース rect_30x50_cvs_center と同じ）。
+  // 建物のわきの帯は 5m で、M4 では角度付きの案がすべて除外されていた（DECISIONS M4-Q1）
+  await page.getByRole('button', { name: /コンビニ/ }).click();
+  const group = page.getByRole('group', { name: '探索する駐車角度' });
+  await group.getByLabel('90°').uncheck();
+  await group.getByLabel('45°').uncheck();
+  await waitForSearch(page);
+  await expect(cards(page).first()).toBeVisible();
+  // 手計算（60°・軸 0°）は 18 台。1 位は手計算 − 1 以上
+  expect(await cardTotal(page, 0)).toBeGreaterThanOrEqual(17);
+  await expect(page.getByTestId('layout-aisles')).toContainText('一方通行');
+  await expect(
+    page.getByTestId('layout-warnings').locator('[data-code="ONE_WAY_UNSOLVABLE"]'),
+  ).toHaveCount(0);
 
   expect(errors).toEqual([]);
 });
