@@ -7,6 +7,7 @@ import { MapView } from './MapView';
 import { SitePanel } from './SitePanel';
 import { InputPanels } from './InputPanels';
 import { PlansPanel, SummaryPanel } from './PlansPanel';
+import { SettingsPanel } from './SettingsPanel';
 import { useAutoSearch } from './useAutoSearch';
 import { useEditKeys } from './useEditKeys';
 import { Disclaimer } from './Disclaimer';
@@ -26,8 +27,9 @@ export function App() {
           <InputPanels />
           <PlansPanel />
           <SummaryPanel />
+          <SettingsPanel />
           <section className="panel-section placeholder" aria-label="今後のマイルストーン">
-            <h2>5. 出力</h2>
+            <h2>6. 出力・保存</h2>
             <p className="muted small">M5 で実装します。</p>
           </section>
         </aside>

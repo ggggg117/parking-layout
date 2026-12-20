@@ -53,10 +53,13 @@ import type { LayoutResult } from '../domain/types';
 import { formatArea, formatDeg, formatLength } from './format';
 import {
   alongEdge,
+  angleLabelBox,
   edgeLabelBox,
+  edgeLabelOutside,
   edgeLabelPoint,
   metersPerPixel,
   outwardNormal,
+  vertexLabelOutside,
   type EdgeSpan,
 } from './edgeLabelPlacement';
 import { signedArea } from '../geo/polygon';
@@ -73,6 +76,8 @@ interface EdgeLabelShift {
   openings: ReadonlyMap<number, EdgeSpan[]>;
   mPerPx: number;
   ccw: boolean;
+  /** ラベルをいつも敷地の外側に置く（案を地図に表示しているとき） */
+  outside: boolean;
 }
 
 function buildLabels(
@@ -85,9 +90,10 @@ function buildLabels(
   for (const e of m.edges) {
     const text = formatLength(e.lengthM);
     const openings = shift?.openings.get(e.index) ?? [];
-    const p =
-      shift && openings.length > 0
-        ? edgeLabelPoint(
+    const p = !shift
+      ? e.mid
+      : shift.outside
+        ? edgeLabelOutside(
             e.from,
             e.to,
             openings,
@@ -95,7 +101,16 @@ function buildLabels(
             outwardNormal(e.from, e.to, shift.ccw),
             shift.mPerPx,
           )
-        : e.mid;
+        : openings.length > 0
+          ? edgeLabelPoint(
+              e.from,
+              e.to,
+              openings,
+              edgeLabelBox(text),
+              outwardNormal(e.from, e.to, shift.ccw),
+              shift.mPerPx,
+            )
+          : e.mid;
     labels.push({
       key: `edge-${e.index}`,
       lngLat: toLngLat(p, zone),
@@ -104,14 +119,24 @@ function buildLabels(
     });
   }
   if (closed || m.vertices.length >= 3) {
+    const n = m.vertices.length;
     m.interiorAnglesDeg.forEach((a, i) => {
       const v = m.vertices[i];
       if (!v || !Number.isFinite(a)) return;
+      const text = formatDeg(a);
+      const prev = m.vertices[(i - 1 + n) % n];
+      const next = m.vertices[(i + 1) % n];
+      const outside = shift?.outside === true && prev !== undefined && next !== undefined;
       labels.push({
         key: `angle-${i}`,
-        lngLat: toLngLat(v, zone),
-        text: formatDeg(a),
-        className: 'angle',
+        lngLat: toLngLat(
+          outside
+            ? vertexLabelOutside(prev, v, next, shift.ccw, angleLabelBox(text), shift.mPerPx)
+            : v,
+          zone,
+        ),
+        text,
+        className: outside ? 'angle outside' : 'angle',
       });
     });
   }
@@ -406,7 +431,16 @@ export function MapView() {
       const ne = map.project(b.getNorthEast());
       const tooSmall = Math.max(Math.abs(ne.x - sw.x), Math.abs(ne.y - sw.y)) < FIT_MIN_PX;
       if (!map.getBounds().contains(b.getCenter()) || tooSmall) {
-        map.fitBounds(b, { padding: 80, maxZoom: 19 });
+        map.fitBounds(b, {
+          // 下は、案を表示したときの編集のツールバー（地図の下の中央）の分を空ける
+          padding: {
+            top: UI.fitPaddingPx,
+            left: UI.fitPaddingPx,
+            right: UI.fitPaddingPx,
+            bottom: UI.fitPaddingPx + UI.fitToolbarPx,
+          },
+          maxZoom: 19,
+        });
       }
     }
     prevHadSite.current = true;
@@ -430,7 +464,8 @@ export function MapView() {
       layer.clear();
       return;
     }
-    // 出入口の番号の印に重ならないように、辺の長さのラベルをずらす
+    // 出入口の番号の印に重ならないように、辺の長さのラベルをずらす。案を地図に表示しているときは、
+    // 区画と番号に重ならないように、辺と頂点のラベルを敷地の外側に置く
     const ring = site.boundary.outer;
     const openings = new Map<number, EdgeSpan[]>();
     for (const e of entrances) {
@@ -445,7 +480,12 @@ export function MapView() {
     const lat = toLngLat(ringCentroid(ring), site.epsgZone)[1];
     const shift: EdgeLabelShift | null =
       zoom !== null
-        ? { openings, mPerPx: metersPerPixel(lat, zoom), ccw: signedArea(ring) > 0 }
+        ? {
+            openings,
+            mPerPx: metersPerPixel(lat, zoom),
+            ccw: signedArea(ring) > 0,
+            outside: layoutOnMap,
+          }
         : null;
     const labels = buildLabels(siteMetrics(ring, true), site.epsgZone, true, shift).filter(
       (l) => !(stallNumbersShown && l.key === 'area'),
@@ -459,7 +499,18 @@ export function MapView() {
       });
     }
     layer.update(labels);
-  }, [ready, drawMode, drawTarget, draft, site, building, entrances, zoom, stallNumbersShown]);
+  }, [
+    ready,
+    drawMode,
+    drawTarget,
+    draft,
+    site,
+    building,
+    entrances,
+    zoom,
+    stallNumbersShown,
+    layoutOnMap,
+  ]);
 
   // 重ね表示（配置可能領域・セットバック・建物・出入口）
   useEffect(() => {

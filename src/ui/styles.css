@@ -124,6 +124,10 @@ body,
     0 0 2px #fff;
 }
 
+.map-label.angle.outside {
+  transform: none;
+}
+
 .map-label.area {
   background: var(--accent);
   color: #fff;
@@ -622,4 +626,38 @@ table.grid.form th.wrap {
 
 .edit-notice p {
   margin: 0.2rem 0;
+}
+
+/* 設定（M5） */
+.settings-group {
+  margin: 6px 0;
+}
+
+.settings-group > summary {
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 0;
+}
+
+table.grid.form th.changed {
+  color: var(--accent);
+}
+
+/* 設定の表：長い選択肢で入力欄の列が広がらないよう、列の幅を固定する */
+.settings-group table.grid.form {
+  table-layout: fixed;
+}
+
+.settings-group table.grid.form th {
+  width: 62%;
+}
+
+.settings-group table.grid.form select {
+  width: 100%;
+  max-width: 100%;
+  font-size: 12px;
+}
+
+.settings-group > .small-btn {
+  margin-top: 4px;
 }

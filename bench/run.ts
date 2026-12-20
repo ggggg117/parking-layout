@@ -2,6 +2,7 @@
  * 性能のベンチマーク（仕様 10.3：1,000㎡ で上位 3 案まで 3 秒以内、5,000㎡ で 10 秒以内）。
  *
  *   npm run bench
+ *   BENCH_KEI_RATIO=0.2 npm run bench   # 軽自動車の区画の上限の割合を変えて測る
  *
  * 1 スレッドの時間と、worker_threads で並列にした時間（ブラウザと同じ hardwareConcurrency − 1 個）を出す。
  * Node 22 の型の除去で src の TypeScript をそのまま動かす（bench/register.mjs で拡張子を補う）。
@@ -10,7 +11,7 @@
 import { availableParallelism } from 'node:os';
 import { Worker } from 'node:worker_threads';
 import { SEARCH } from '../src/config/search';
-import { STANDARDS } from '../src/config/standards';
+import { resolveStandards } from '../src/config/standards';
 import type { CandidateParams } from '../src/domain/types';
 import { localEvaluator } from '../src/layout/localEvaluator';
 import type { LayoutInput } from '../src/layout/pipeline';
@@ -18,6 +19,9 @@ import { runSearch, type Evaluator, type FullEval } from '../src/layout/search';
 import { BENCH_SITES } from './sites';
 
 const ANGLES = [90, 60, 45] as const;
+/** 軽自動車の区画の上限の割合（既定は 0：置かない） */
+const KEI_RATIO = Number(process.env['BENCH_KEI_RATIO'] ?? '0');
+const STD = resolveStandards({ keiRatioDefault: KEI_RATIO });
 
 class Pool {
   private readonly workers: Worker[];
@@ -29,7 +33,10 @@ class Pool {
   constructor(n: number, input: LayoutInput) {
     this.workers = Array.from(
       { length: n },
-      () => new Worker(new URL('./worker.ts', import.meta.url), { workerData: input }),
+      () =>
+        new Worker(new URL('./worker.ts', import.meta.url), {
+          workerData: { input, keiRatio: KEI_RATIO },
+        }),
     );
     for (const w of this.workers) {
       w.on('message', (m: { id: number; result: unknown }) => {
@@ -80,12 +87,14 @@ function fmtMs(ms: number): string {
 
 async function main(): Promise<void> {
   const nWorkers = Math.max(1, Math.min(availableParallelism() - 1, SEARCH.maxWorkers));
-  console.log(`CPU：${availableParallelism()} 論理コア、Worker ${nWorkers} 個`);
+  console.log(
+    `CPU：${availableParallelism()} 論理コア、Worker ${nWorkers} 個、軽自動車の上限 ${KEI_RATIO * 100}%`,
+  );
   let failed = false;
   for (const site of BENCH_SITES) {
-    const { ctx, evaluator } = localEvaluator(site.input, STANDARDS);
+    const { ctx, evaluator } = localEvaluator(site.input, STD);
     const t0 = performance.now();
-    const single = await runSearch(site.input.site, site.input.building, STANDARDS, evaluator, {
+    const single = await runSearch(site.input.site, site.input.building, STD, evaluator, {
       stallAngles: ANGLES,
       concurrency: 1,
       buildableAreaM2: ctx.buildable.areaM2,
@@ -96,7 +105,7 @@ async function main(): Promise<void> {
     // Worker の起動と準備（モジュールの読み込み）は計らない
     await pool.call('fast', []);
     const t1 = performance.now();
-    const par = await runSearch(site.input.site, site.input.building, STANDARDS, pool.evaluator(), {
+    const par = await runSearch(site.input.site, site.input.building, STD, pool.evaluator(), {
       stallAngles: ANGLES,
       concurrency: nWorkers,
       buildableAreaM2: ctx.buildable.areaM2,
@@ -107,7 +116,8 @@ async function main(): Promise<void> {
     const ok = tPar <= site.limitMs;
     if (!ok) failed = true;
     const top = par.plans.map(
-      (p) => `${p.metrics.total}台(${p.axisDeg.toFixed(0)}°/${p.stallAngleDeg}°)`,
+      (p) =>
+        `${p.metrics.total}台${p.metrics.kei > 0 ? `（軽 ${p.metrics.kei}）` : ''}(${p.axisDeg.toFixed(0)}°/${p.stallAngleDeg}°)`,
     );
     console.log(
       `${ok ? 'OK ' : 'NG '} ${site.name}：並列 ${fmtMs(tPar)}（上限 ${fmtMs(site.limitMs)}）、1 スレッド ${fmtMs(tSingle)}、` +

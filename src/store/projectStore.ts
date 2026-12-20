@@ -30,6 +30,8 @@ import type {
   StallAngle,
   StallKind,
 } from '../domain/types';
+import { SCORING, type ScoringWeights } from '../config/scoring';
+import { STANDARDS } from '../config/standards';
 import { reprojectBuilding } from '../domain/building';
 import { remapSiteRefs } from '../domain/siteEdit';
 import { reprojectRing } from '../geo/projection';
@@ -105,6 +107,16 @@ export interface ProjectState {
 
   /** 設定を変える（基準値の差分・評価の重み・PDF の縮尺など） */
   updateSettings: (patch: Partial<Settings>) => void;
+  /**
+   * 基準値の 1 つの項目を変える（path は STANDARDS の中の位置）。既定値と同じなら差分から消す
+   */
+  setStandardOverride: (path: readonly string[], value: unknown) => void;
+  /** 基準値をすべて既定に戻す */
+  resetStandards: () => void;
+  /** 評価の重みを変える（DECISIONS P7） */
+  setScoring: (patch: Partial<ScoringWeights>) => void;
+  /** 評価の重みを既定に戻す */
+  resetScoring: () => void;
 
   /**
    * 区画をロックする（手動編集。DECISIONS Q2）。kind を渡すと種類も変える（種類を変えた区画は自動でロック）。
@@ -125,6 +137,45 @@ function withVertex(outer: Ring, i: number, v: Vec2): Ring {
 
 function copyRing(r: Ring): Ring {
   return r.map((v) => ({ x: v.x, y: v.y }));
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** obj の path の値（なければ undefined） */
+function valueAt(obj: unknown, path: readonly string[]): unknown {
+  let cur: unknown = obj;
+  for (const k of path) {
+    if (!isRecord(cur)) return undefined;
+    cur = cur[k];
+  }
+  return cur;
+}
+
+/** 値が同じか（数値は許容誤差 1e-9、オブジェクトは JSON で比べる） */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < 1e-9;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** obj の path に値を入れる。undefined なら消し、空になった親も消す */
+function setPath(obj: Record<string, unknown>, path: readonly string[], value: unknown): void {
+  const [head, ...rest] = path;
+  if (head === undefined) return;
+  if (rest.length === 0) {
+    if (value === undefined) Reflect.deleteProperty(obj, head);
+    else obj[head] = value;
+    return;
+  }
+  const child = obj[head];
+  const next: Record<string, unknown> = isRecord(child) ? child : {};
+  if (!isRecord(child)) {
+    if (value === undefined) return;
+    obj[head] = next;
+  }
+  setPath(next, rest, value);
+  if (Object.keys(next).length === 0) Reflect.deleteProperty(obj, head);
 }
 
 /** 変更の種類（同じ種類の連続した変更を 1 つの履歴にまとめる）。null ならまとめない */
@@ -432,6 +483,31 @@ export const useProjectStore = create<ProjectState>()(
       updateSettings: (patch) =>
         set((s) => {
           Object.assign(s.project.settings, patch);
+        }),
+
+      setStandardOverride: (path, value) =>
+        set((s) => {
+          const def = valueAt(STANDARDS, path);
+          setPath(
+            s.project.settings.standards as Record<string, unknown>,
+            path,
+            sameValue(def, value) ? undefined : structuredClone(value),
+          );
+        }),
+
+      resetStandards: () =>
+        set((s) => {
+          s.project.settings.standards = {};
+        }),
+
+      setScoring: (patch) =>
+        set((s) => {
+          Object.assign(s.project.settings.scoring, patch);
+        }),
+
+      resetScoring: () =>
+        set((s) => {
+          s.project.settings.scoring = { ...SCORING };
         }),
 
       lockStalls: (stalls, basis, kind) => {

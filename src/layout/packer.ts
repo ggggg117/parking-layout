@@ -24,11 +24,13 @@ import type {
 import { containsConvexRing, convexRingsOverlap } from '../geo/polygon';
 import { EPS_GEOM_M, EPS_M, add, rotate, sub, type Vec2 } from '../geo/vec';
 import { intersectIntervals, mergeIntervals, type Interval } from './intervals';
+import { KEI_LAYOUT } from '../config/search';
 import {
   createStripContext,
   planStrips,
   type AisleDir,
   type AisleStrip,
+  type RowKind,
   type RowSpec,
   type RowStrip,
   type StripContext,
@@ -90,7 +92,10 @@ export interface PackedRow {
 export interface IslandFrame {
   key: string;
   angleDeg: StallAngle;
+  /** 標準の区画の寸法 */
   dims: StallDims;
+  /** 軽自動車の区画の寸法（DECISIONS Q3・P8） */
+  keiDims: StallDims;
   /** 車いす使用者用区画の寸法（DECISIONS Q5：角度付きの列でも 90° の長方形） */
   accessible: { W: number; L: number; widthU: number; fits: boolean };
   /** 島（列の座標系） */
@@ -104,7 +109,7 @@ export interface IslandFrame {
   aisles: PackedAisle[];
 }
 
-export type SlotKind = 'standard' | 'accessible';
+export type SlotKind = 'standard' | 'kei' | 'accessible';
 
 export interface RowInterval {
   iv: Interval;
@@ -167,6 +172,7 @@ function prepare(
 
   const angle = params.stallAngleDeg;
   const dims = stallDims('standard', angle, std);
+  const kei = stallDims('kei', angle, std);
   const entranceX =
     opts.entrancePoints.length > 0
       ? opts.entrancePoints.reduce((s, p) => s + toLocal(p).x, 0) / opts.entrancePoints.length
@@ -184,6 +190,15 @@ function prepare(
     crossMode: effectiveCrossMode(params),
     entranceX,
     firstDir: opts.firstDir ?? 1,
+    kei:
+      std.keiRatioDefault > 0
+        ? {
+            D: kei.D,
+            P: kei.P,
+            ratio: std.keiRatioDefault,
+            maxRows: KEI_LAYOUT.maxRows,
+          }
+        : null,
   });
   return { R, toLocal, toWorld, ctx };
 }
@@ -287,6 +302,7 @@ export function frameIsland(
     key: islandKey,
     angleDeg: angle,
     dims,
+    keiDims: stallDims('kei', angle, std),
     accessible: { W: acc.w, L: acc.l, widthU, fits: acc.l <= dims.D + EPS_M },
     R,
     toLocal,
@@ -353,16 +369,17 @@ export function layoutRow(
     for (const iv of intersectIntervals(free, ok)) parts.push({ iv, dir });
   }
   parts.sort((p, q) => p.iv[0] - q.iv[0]);
-  trimConverging(parts, frame.dims.D * frame.dims.cot);
-  const P = frame.dims.P;
+  const d = rowStallDims(frame, row.strip.rowKind);
+  trimConverging(parts, d.D * d.cot);
+  const kind: SlotKind = row.strip.rowKind;
   return {
     row,
     obstacles,
     intervals: parts
       .filter((pt) => pt.iv[1] - pt.iv[0] > EPS_M)
       .map(({ iv, dir }) => {
-        const n = Math.max(0, Math.floor((iv[1] - iv[0] + EPS_M) / P));
-        return { iv, dir, slots: Array.from({ length: n }, (): SlotKind => 'standard') };
+        const n = Math.max(0, Math.floor((iv[1] - iv[0] + EPS_M) / d.P));
+        return { iv, dir, slots: Array.from({ length: n }, (): SlotKind => kind) };
       }),
   };
 }
@@ -385,9 +402,15 @@ function trimConverging(parts: { iv: Interval; dir: AisleDir }[], shift: number)
   }
 }
 
+/** 列の種類の区画の寸法 */
+export function rowStallDims(frame: IslandFrame, kind: RowKind): StallDims {
+  return kind === 'kei' ? frame.keiDims : frame.dims;
+}
+
 /** 区画の幅（せん断後の x' で測った幅） */
 export function slotWidthU(frame: IslandFrame, kind: SlotKind): number {
-  return kind === 'accessible' ? frame.accessible.widthU : frame.dims.P;
+  if (kind === 'accessible') return frame.accessible.widthU;
+  return kind === 'kei' ? frame.keiDims.P : frame.dims.P;
 }
 
 /** 区間に区画の並びが収まるか（許容誤差 1mm） */
@@ -433,7 +456,7 @@ export function rowStalls(
 ): { stalls: PackedStall[]; rejected: number } {
   const { row } = layout;
   const { strip } = row;
-  const d = frame.dims;
+  const d = rowStallDims(frame, strip.rowKind);
   const yBack = strip.face === 'below' ? strip.yb : strip.ya;
   const towardBack = strip.face === 'below' ? 1 : -1;
   const segs = frame.ctx.aisleFree(row.faced.ya);
@@ -448,7 +471,7 @@ export function rowStalls(
       let fx0: number;
       let fx1: number;
       let angleDeg: StallAngle = frame.angleDeg;
-      if (kind === 'standard') {
+      if (kind !== 'accessible') {
         const slope = strip.face === 'below' ? ri.dir * d.cot : -ri.dir * d.cot;
         local = stallPolygon(u0, strip.yFront, yBack, slope, d.P);
         fx0 = u0;

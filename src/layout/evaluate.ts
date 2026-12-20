@@ -594,8 +594,9 @@ function attempt(ctx: EvalContext, params: CandidateParams, net: Network): Attem
     }
   }
 
-  // 7. 車いす使用者用区画
+  // 7. 車いす使用者用区画（その前後に、軽自動車の区画を上限の割合までにする）
   const { cache: rowCache, rejected } = generate(layouts);
+  capKeiStalls(rowCache, std.keiRatioDefault);
   const bands = [
     ...packed.flatMap((a) => aisleRects(a)),
     ...connectors.flatMap((c) => aisleRects({ centerline: c.path, widthM: c.widthM })),
@@ -669,6 +670,7 @@ function attempt(ctx: EvalContext, params: CandidateParams, net: Network): Attem
       if (changed === 0) break;
     }
   }
+  capKeiStalls(rowCache, std.keiRatioDefault);
   if (shortfall) {
     warnings.push({
       code: 'ACCESSIBLE_SHORTFALL',
@@ -779,14 +781,45 @@ function networkSignature(net: Network): string {
 const attemptRank = (a: Attempt): number => (a.oneWayFail ? 2 : a.accessibleShortfall ? 1 : 0);
 
 /**
- * 1 つの候補を完全に評価する。
+ * 1 つの候補を完全に評価する。軽自動車の区画の上限の割合が 0 より大きいときは、軽を使わない評価とも比べる
+ * （DECISIONS P8）
+ */
+export function evaluateCandidate(ctx: EvalContext, params: CandidateParams): Evaluation {
+  const ev = evaluateOnce(ctx, params);
+  if (ctx.std.keiRatioDefault <= 0) return ev;
+  // 軽自動車の区画を使う案は、列の配置（動的計画法）の時点では台数が多くても、コネクタ・転回・
+  // 車いす使用者用区画の処理と上限の割合（capKeiStalls）のあとで、軽を使わない案より少なくなることがある。
+  // 軽を使わない案も評価して、良いほうを採る（上限を 0 より大きくしても、候補ごとの台数は減らない）。
+  // 軽を使わない案の台数は、その配置直後の台数を超えないので、それに届いていれば評価しない（性能のため）
+  const noKei = withoutKei(ctx);
+  if (ev.excluded === null && ev.result.metrics.total >= fastCount(noKei, params)) return ev;
+  const alt = evaluateOnce(noKei, params);
+  const rank = (e: Evaluation): number =>
+    e.excluded === 'ONE_WAY_UNSOLVABLE' ? 2 : e.excluded !== null ? 1 : 0;
+  const d = rank(alt) - rank(ev) || compareScore(alt.result.scoreVector, ev.result.scoreVector);
+  return d < 0 ? { ...alt, fast: ev.fast } : ev;
+}
+
+/** 軽自動車の区画を置かない評価の文脈（基準値の上限の割合だけを 0 にしたもの） */
+const noKeiContexts = new WeakMap<EvalContext, EvalContext>();
+function withoutKei(ctx: EvalContext): EvalContext {
+  let c = noKeiContexts.get(ctx);
+  if (!c) {
+    c = { ...ctx, std: { ...ctx.std, keiRatioDefault: 0 } };
+    noKeiContexts.set(ctx, c);
+  }
+  return c;
+}
+
+/**
+ * 1 つの候補を、基準値のとおりに完全に評価する。
  *
  * 角度付きの案（一方通行）は、交互の向きの案に加えて、網全体から探した強連結な向き付け
  * （orientation.ts。最大 CIRCULATION.orientationMaxSolutions 通り）を評価し、評価関数で良いものを採る。
  * 交互の向きで通れない主車路が残るときは、従来どおり交互の向きを反転した網（とその向き付け）も試す
  * （DECISIONS M4-Q1）
  */
-export function evaluateCandidate(ctx: EvalContext, params: CandidateParams): Evaluation {
+function evaluateOnce(ctx: EvalContext, params: CandidateParams): Evaluation {
   const net = buildNetwork(ctx, params, 1);
   const base = attempt(ctx, params, net);
   const atts: Attempt[] = [base];
@@ -853,6 +886,37 @@ function oneWayCauseOf(o: OrientationOutcome | null): ExclusionCause {
     if (o.reason === 'not-strong') return 'oneWayFixedEntrance';
   }
   return 'oneWayDeadEnd';
+}
+
+/**
+ * 軽自動車の区画を上限の割合（DECISIONS Q3）までにする。列の配置（動的計画法）では上限を守っているが、
+ * コネクタ・行き止まり・車いす使用者用区画の処理で標準の区画が減ると、割合が上限を超えることがある。
+ * そのときは、後ろの列の軽の区画から除く（rowCache を書き換える）
+ */
+export function capKeiStalls(rowCache: PackedStall[][][], ratio: number): void {
+  let total = 0;
+  let kei = 0;
+  for (const rows of rowCache)
+    for (const list of rows)
+      for (const s of list) {
+        total++;
+        if (s.kind === 'kei') kei++;
+      }
+  let excess = 0;
+  while (kei - excess > ratio * (total - excess) + 1e-9) excess++;
+  for (let i = rowCache.length - 1; i >= 0 && excess > 0; i--) {
+    const rows = rowCache[i] as PackedStall[][];
+    for (let r = rows.length - 1; r >= 0 && excess > 0; r--) {
+      const list = rows[r] as PackedStall[];
+      const keep: PackedStall[] = [];
+      for (let j = list.length - 1; j >= 0; j--) {
+        const s = list[j] as PackedStall;
+        if (excess > 0 && s.kind === 'kei') excess--;
+        else keep.push(s);
+      }
+      rows[r] = keep.reverse();
+    }
+  }
 }
 
 /** 8：区画の番号・集計・警告・評価 */

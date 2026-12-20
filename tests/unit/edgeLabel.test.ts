@@ -4,9 +4,13 @@
 
 import { describe, expect, it } from 'vitest';
 import { UI } from '../../src/config/ui';
+import type { Vec2 } from '../../src/geo/vec';
 import {
   alongEdge,
+  angleLabelBox,
+  vertexLabelOutside,
   edgeLabelBox,
+  edgeLabelOutside,
   edgeLabelPoint,
   metersPerPixel,
   outwardNormal,
@@ -60,6 +64,71 @@ describe('edgeLabelPoint', () => {
     const reach = (UI.entranceMarkerRadiusPx + UI.labelGapPx) * 0.1;
     expect(Math.abs(p.y - 20)).toBeCloseTo(Math.max(3, reach) + halfAlong, 9);
     expect(p.x).toBe(0);
+  });
+});
+
+describe('edgeLabelOutside（区画の番号を表示しているとき）', () => {
+  it('辺の中点から外側へ、ラベルの半分の高さ＋すき間だけ離す（敷地の内側の区画に重ならない）', () => {
+    const p = edgeLabelOutside(a, b, [], box, out, 0.1);
+    expect(p.x).toBeCloseTo(15, 12);
+    expect(p.y).toBeCloseTo(-((box.heightPx / 2 + UI.labelGapPx) * 0.1), 12);
+    // ラベルの内側の端は辺より外
+    expect(p.y + (box.heightPx / 2) * 0.1).toBeLessThan(0);
+  });
+
+  it('辺に出入口があれば、番号の印（半径）の分も離す', () => {
+    const p = edgeLabelOutside(a, b, [[12, 18]], box, out, 0.1);
+    const near = p.y + (box.heightPx / 2) * 0.1;
+    expect(near).toBeCloseTo(-(UI.entranceMarkerRadiusPx + UI.labelGapPx) * 0.1, 12);
+  });
+
+  it('南北の辺：法線の向きへの長さはラベルの幅の半分', () => {
+    const c = { x: 30, y: 0 };
+    const d = { x: 30, y: 50 }; // 反時計回りの敷地の東の辺：外向きは +x
+    const p = edgeLabelOutside(c, d, [], box, outwardNormal(c, d, true), 0.1);
+    expect(p.y).toBeCloseTo(25, 12);
+    expect(p.x - (box.widthPx / 2) * 0.1).toBeCloseTo(30 + UI.labelGapPx * 0.1, 12);
+  });
+});
+
+describe('vertexLabelOutside（区画の番号を表示しているとき）', () => {
+  // 反時計回りの 30m × 50m の長方形
+  const r = [
+    { x: 0, y: 0 },
+    { x: 30, y: 0 },
+    { x: 30, y: 50 },
+    { x: 0, y: 50 },
+  ];
+  const abox = angleLabelBox('90.0°');
+  it('凸の頂点（南東の隅）：外側の斜め（+x, −y）へ、ラベルが敷地にかからない距離だけ離す', () => {
+    const p = vertexLabelOutside(r[0] as Vec2, r[1] as Vec2, r[2] as Vec2, true, abox, 0.1);
+    expect(p.x).toBeGreaterThan(30);
+    expect(p.y).toBeLessThan(0);
+    expect(p.x - 30).toBeCloseTo(-p.y, 12);
+    // 斜め 45° の向きへのラベルの半分の長さ＋すき間
+    const half = ((abox.widthPx / 2 + abox.heightPx / 2) * Math.SQRT1_2 + UI.labelGapPx) * 0.1;
+    expect(Math.hypot(p.x - 30, p.y)).toBeCloseTo(half, 9);
+  });
+
+  it('凹の頂点：2 辺の外向きの法線の和は、敷地の外（切り欠きの側）を向く', () => {
+    // L 字形：(20, 20) が凹の頂点
+    const l = [
+      { x: 0, y: 0 },
+      { x: 40, y: 0 },
+      { x: 40, y: 20 },
+      { x: 20, y: 20 },
+      { x: 20, y: 40 },
+      { x: 0, y: 40 },
+    ];
+    const p = vertexLabelOutside(l[2] as Vec2, l[3] as Vec2, l[4] as Vec2, true, abox, 0.1);
+    expect(p.x).toBeGreaterThan(20);
+    expect(p.y).toBeGreaterThan(20);
+  });
+
+  it('縮尺が不正なら頂点のまま', () => {
+    expect(vertexLabelOutside(r[0] as Vec2, r[1] as Vec2, r[2] as Vec2, true, abox, 0)).toEqual(
+      r[1],
+    );
   });
 });
 

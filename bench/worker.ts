@@ -3,7 +3,7 @@
  */
 
 import { parentPort, workerData } from 'node:worker_threads';
-import { STANDARDS } from '../src/config/standards';
+import { resolveStandards } from '../src/config/standards';
 import type { CandidateParams } from '../src/domain/types';
 import { createEvalContext } from '../src/layout/evaluate';
 import { evaluateFastBatch, evaluateFullBatch } from '../src/layout/localEvaluator';
@@ -15,7 +15,8 @@ interface Req {
   batch: CandidateParams[];
 }
 
-const ctx = createEvalContext(workerData as LayoutInput, STANDARDS);
+const data = workerData as { input: LayoutInput; keiRatio: number };
+const ctx = createEvalContext(data.input, resolveStandards({ keiRatioDefault: data.keiRatio }));
 
 parentPort?.on('message', (req: Req) => {
   const result =
