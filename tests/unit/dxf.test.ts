@@ -8,7 +8,7 @@
 
 import { writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { STANDARDS } from '../../src/config/standards';
+import { STANDARDS, resolveStandards } from '../../src/config/standards';
 import { createEvalContext, evaluateCandidate } from '../../src/layout/evaluate';
 import { DXF_LAYERS, DXF_STYLE, buildDxf, readableAngleDeg } from '../../src/export/dxf';
 import type { Vec2 } from '../../src/geo/vec';
@@ -107,6 +107,7 @@ describe('DXF の出力', () => {
       BUILDING: 2,
       STALL: 4,
       STALL_ACC: 5,
+      STALL_KEI: 3,
       AISLE: 8,
       ARROW: 3,
       DIM: 1,
@@ -124,6 +125,32 @@ describe('DXF の出力', () => {
     for (const s of plan.stalls) expect(texts).toContain(String(s.number));
     // 出入口の番号
     expect(texts).toContain('E1 IN/OUT');
+  });
+
+  it('軽自動車の区画は STALL_KEI（緑）に置く（DECISIONS M5-Q1-1）', () => {
+    // 軽の上限 50% の rect_30x50 の 90°・軸 90°・横断車路 両端の案（画面の E2E の 1 位と同じ形）
+    const fk = loadFixture('rect_30x50');
+    const std = resolveStandards({ keiRatioDefault: 0.5 });
+    const kplan = evaluateCandidate(createEvalContext(fk.input, std), {
+      axisDeg: 90,
+      offsetM: 0,
+      stallAngleDeg: 90,
+      crossAisleMode: 'both',
+    }).result;
+    const kei = kplan.stalls.filter((s) => s.kind === 'kei').length;
+    const acc = kplan.stalls.filter((s) => s.kind === 'accessible').length;
+    expect(kei).toBeGreaterThan(0);
+    const kdxf = buildDxf(drawingData(fk.input, kplan), {
+      planLabel: 'kei',
+      createdAt: '2026-12-20T00:00:00Z',
+    });
+    const ents = entities(kdxf);
+    const n = (layer: string): number =>
+      ents.filter((e) => e.type === 'LWPOLYLINE' && e.layer === layer).length;
+    expect(n('STALL_KEI')).toBe(kei);
+    expect(n('STALL')).toBe(kplan.stalls.length - kei - acc);
+    expect(n('STALL_ACC')).toBe(acc);
+    expect(layerTable(kdxf).get('STALL_KEI')).toBe(3);
   });
 
   it('敷地・建物・車路・矢印・寸法がそれぞれのレイヤーにある', () => {

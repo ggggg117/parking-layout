@@ -67,6 +67,7 @@ test('DXF・PDF・PNG をダウンロードできる', async ({ page }) => {
       'BUILDING',
       'STALL',
       'STALL_ACC',
+      'STALL_KEI',
       'AISLE',
       'ARROW',
       'DIM',
@@ -81,7 +82,7 @@ test('DXF・PDF・PNG をダウンロードできる', async ({ page }) => {
       if (layer) polyLayers.push(layer[1]);
     }
   });
-  const stallPolys = polyLayers.filter((l) => l === 'STALL' || l === 'STALL_ACC').length;
+  const stallPolys = polyLayers.filter((l) => l.startsWith('STALL')).length;
   expect(stallPolys).toBe(total);
   await expect(page.getByTestId('export-message')).toContainText('を保存しました');
 
