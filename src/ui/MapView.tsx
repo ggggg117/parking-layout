@@ -134,6 +134,8 @@ export function MapView() {
   const faded = useResultStore((s) => s.status === 'running' || s.stale);
   const std = useStandards();
   const stallLabelsRef = useRef<LabelLayer | null>(null);
+  /** 区画の番号を表示しているか（そのズームでは、敷地の面積のラベルを隠す。重なるため） */
+  const [stallNumbersShown, setStallNumbersShown] = useState(false);
 
   // 地図と Terra Draw を 1 回だけ作る
   useEffect(() => {
@@ -335,7 +337,9 @@ export function MapView() {
       layer.clear();
       return;
     }
-    const labels = buildLabels(siteMetrics(site.boundary.outer, true), site.epsgZone, true);
+    const labels = buildLabels(siteMetrics(site.boundary.outer, true), site.epsgZone, true).filter(
+      (l) => !(stallNumbersShown && l.key === 'area'),
+    );
     if (building) {
       labels.push({
         key: 'building',
@@ -345,7 +349,7 @@ export function MapView() {
       });
     }
     layer.update(labels);
-  }, [ready, drawMode, drawTarget, draft, site, building]);
+  }, [ready, drawMode, drawTarget, draft, site, building, stallNumbersShown]);
 
   // 重ね表示（配置可能領域・セットバック・建物・出入口）
   useEffect(() => {
@@ -431,8 +435,10 @@ export function MapView() {
     const refresh = (): void => {
       if (centers.length === 0 || map.getZoom() < UI.stallLabelMinZoom) {
         layer.clear();
+        setStallNumbersShown(false);
         return;
       }
+      setStallNumbersShown(true);
       const b = map.getBounds();
       const labels: MapLabel[] = [];
       for (const c of centers) {

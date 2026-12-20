@@ -80,10 +80,13 @@ test('探索すると 3 案が出て、1 位は手計算（53 台）±1。案を
   await expect(cards(page).nth(0)).toHaveAttribute('aria-pressed', 'false');
   await expect(total(page)).toHaveText(String(third));
 
-  // 地図に区画の番号が出る（敷地に寄せたズームは表示の下限より大きい）。ズームアウトすると消える
+  // 地図に区画の番号が出る（敷地に寄せたズームは表示の下限より大きい）。ズームアウトすると消える。
+  // 区画の番号が出ているあいだは、敷地の面積のラベルを隠す（重なるため）
   const labels = page.locator('.map-label.stall-number');
+  const areaLabel = page.locator('.map-label.area');
   await expect.poll(() => labels.count()).toBeGreaterThan(0);
   await expect(labels.first()).toHaveText(/^\d+$/);
+  await expect(areaLabel).toHaveCount(0);
   const box = await page.locator('.maplibregl-canvas').boundingBox();
   if (!box) throw new Error('map canvas not found');
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -92,6 +95,8 @@ test('探索すると 3 案が出て、1 位は手計算（53 台）±1。案を
     await page.waitForTimeout(150);
   }
   await expect(labels).toHaveCount(0);
+  await expect(areaLabel).toHaveCount(1);
+  await expect(areaLabel).toContainText('㎡');
 
   expect(errors).toEqual([]);
 });
@@ -186,6 +191,7 @@ test('駐車場法の警告は面積と有料／無料で切り替わり、建�
   await page.getByLabel('選んだ案を地図に表示する').uncheck();
   await expect(total(page)).toHaveText(String(n));
   await expect(page.locator('.map-label.stall-number')).toHaveCount(0);
+  await expect(page.locator('.map-label.area')).toHaveCount(1);
 
   expect(errors).toEqual([]);
 });
