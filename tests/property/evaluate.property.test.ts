@@ -1,6 +1,6 @@
 /**
  * 1 つの候補の完全評価（layout/evaluate.ts）のプロパティベーステスト（仕様 10.2）。
- * ランダムな凸多角形と星形の凹多角形の敷地に、建物・除外エリア・出入口（1〜2 か所、種類もランダム）・
+ * ランダムな凸多角形と星形の凹多角形の敷地に、建物・除外エリア・出入口（0〜2 か所、種類もランダム）・
  * 候補をランダムに与えて、次が常に成り立つことを確かめる。
  *   1. 区画どうしが重ならない（共通部分の面積 < 1e-4 ㎡）
  *   2. すべての区画が配置可能領域の内側にある
@@ -51,7 +51,7 @@ const entrancesArb = fc.array(
     t: fc.integer({ min: 0, max: 100 }).map((v) => v / 100),
     kind: fc.constantFrom('both' as const, 'both' as const, 'in' as const, 'out' as const),
   }),
-  { minLength: 1, maxLength: 2 },
+  { minLength: 0, maxLength: 2 },
 );
 
 interface Box {
@@ -190,7 +190,8 @@ describe('完全評価の性質（仕様 10.2）', () => {
           }
 
           // 3. 出入口から到達できる：コネクタの始点（出入口）から、向きを守ってグラフをたどる
-          if (r.stalls.length > 0) {
+          // 出入口がないときは、すべての車路を通れるものとする（到達の確認はしない）
+          if (r.stalls.length > 0 && entrances.length > 0) {
             const entryIds = new Set(
               entrances.filter((e) => e.kind !== 'out').map((e) => `cn-${e.id}`),
             );

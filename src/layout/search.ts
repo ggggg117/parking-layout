@@ -285,54 +285,108 @@ export async function runSearch(
     scored.push(...(await evalFast(fine)));
     report('full', 0.5);
 
-    // 完全評価：軸の角度と横断車路のモードごとに、配置直後の台数が最大の開始位置を 1 つ
-    const best = new Map<string, Scored>();
+    // 完全評価：軸の角度と横断車路のモードごとに、配置直後の台数の多い開始位置を上から
+    // fullOffsetsPerAxisMode 個（配置直後の台数が同じでも、動線の検証の後の台数は開始位置で変わるため）
+    const groups = new Map<string, Scored[]>();
     for (const s of scored) {
+      if (s.fast <= 0) continue;
       const k = `${s.params.axisDeg.toFixed(3)}|${s.params.crossAisleMode}`;
-      const cur = best.get(k);
-      if (
-        !cur ||
-        s.fast > cur.fast ||
-        (s.fast === cur.fast && s.params.offsetM < cur.params.offsetM)
-      ) {
-        best.set(k, s);
+      const g = groups.get(k);
+      if (g) g.push(s);
+      else groups.set(k, [s]);
+    }
+    // 順位ごとの列（rounds[r]：各組の r 番目の開始位置）。まず各組の最良の開始位置をすべて評価し、
+    // 残りの上限で 2 番目、3 番目を評価する
+    const rounds: Scored[][] = [];
+    const minGap = p.coarseOffsetStepM - 1e-9;
+    for (const g of groups.values()) {
+      g.sort((x, y) => y.fast - x.fast || x.params.offsetM - y.params.offsetM);
+      const offs: number[] = [];
+      for (const s of g) {
+        if (offs.length >= p.fullOffsetsPerAxisMode) break;
+        // 近い開始位置はほぼ同じ配置になるので、粗い刻み以上離れたものだけ
+        if (offs.some((o) => Math.abs(o - s.params.offsetM) < minGap)) continue;
+        const r = offs.length;
+        offs.push(s.params.offsetM);
+        (rounds[r] ??= []).push(s);
       }
     }
-    const queue = [...best.values()]
-      .filter((s) => s.fast > 0)
-      .sort((x, y) => y.fast - x.fast || x.params.axisDeg - y.params.axisDeg);
-    let evaluatedHere = 0;
-    let qi = 0;
-    while (qi < queue.length && evaluatedHere < p.maxFullEvaluations) {
-      if (opts.signal?.aborted) throw new SearchAborted();
-      const th = threshold();
-      // 並列に配る分だけまとめる（暫定 3 位を超えうるものだけ）
-      const batches: CandidateParams[][] = [];
-      while (batches.length < Math.max(1, opts.concurrency) && qi < queue.length) {
-        const b: CandidateParams[] = [];
-        while (b.length < p.fullBatchSize && qi < queue.length) {
-          const s = queue[qi++] as Scored;
-          if (s.fast < th) {
-            qi = queue.length; // 並べ替え済みなので、以降もすべて上限が暫定 3 位を下回る
-            break;
+    const keyOf = (q: { axisDeg: number; crossAisleMode: CrossAisleMode }): string =>
+      `${q.axisDeg.toFixed(3)}|${q.crossAisleMode}`;
+    /** 組ごとの、完全評価した台数の最大 */
+    const groupBest = new Map<string, number>();
+    const total = rounds.reduce((n, q) => n + q.length, 0);
+    let done = 0;
+
+    /**
+     * 列を上から完全評価する。暫定 3 位に届かない候補は飛ばす（sortedByFast なら以降も届かないので打ち切る）。
+     * accept が false の候補も飛ばす。budget 件で打ち切る
+     */
+    const evaluateQueue = async (
+      queue: Scored[],
+      budget: number,
+      sortedByFast: boolean,
+      accept: (s: Scored, th: number) => boolean,
+    ): Promise<void> => {
+      let used = 0;
+      let qi = 0;
+      while (qi < queue.length && used < budget) {
+        if (opts.signal?.aborted) throw new SearchAborted();
+        const th = threshold();
+        // 並列に配る分だけまとめる（暫定 3 位を超えうるものだけ）
+        const batches: CandidateParams[][] = [];
+        while (batches.length < Math.max(1, opts.concurrency) && qi < queue.length) {
+          const b: CandidateParams[] = [];
+          while (b.length < p.fullBatchSize && qi < queue.length) {
+            const s = queue[qi++] as Scored;
+            done++;
+            if (s.fast < th && sortedByFast) {
+              done += queue.length - qi;
+              qi = queue.length; // 並べ替え済みなので、以降もすべて上限が暫定 3 位を下回る
+              break;
+            }
+            if (s.fast < th || !accept(s, th)) continue;
+            const id = candidateId(s.params);
+            if (seenFull.has(id)) continue;
+            seenFull.add(id);
+            b.push(s.params);
           }
-          const id = candidateId(s.params);
-          if (seenFull.has(id)) continue;
-          seenFull.add(id);
-          b.push(s.params);
+          if (b.length > 0) batches.push(b);
         }
-        if (b.length > 0) batches.push(b);
+        if (batches.length === 0) break;
+        const res = await pool(batches, opts.concurrency, (b) => ev.full(b), opts.signal);
+        for (const r of res.flat()) {
+          fullCount++;
+          used++;
+          if (r.excluded) excludedCount++;
+          else if (r.result.metrics.total > 0) {
+            valid.push(r.result);
+            const k = keyOf(r.result);
+            groupBest.set(k, Math.max(groupBest.get(k) ?? 0, r.result.metrics.total));
+          }
+        }
+        report('full', 0.5 + (0.5 * Math.min(done, total)) / Math.max(1, total));
       }
-      if (batches.length === 0) break;
-      const res = await pool(batches, opts.concurrency, (b) => ev.full(b), opts.signal);
-      for (const r of res.flat()) {
-        fullCount++;
-        evaluatedHere++;
-        if (r.excluded) excludedCount++;
-        else if (r.result.metrics.total > 0) valid.push(r.result);
-      }
-      report('full', 0.5 + (0.5 * Math.min(qi, queue.length)) / Math.max(1, queue.length));
-    }
+    };
+
+    // 1 巡目：各組の最良の開始位置
+    const first = (rounds[0] ?? []).sort(
+      (x, y) => y.fast - x.fast || x.params.axisDeg - y.params.axisDeg,
+    );
+    await evaluateQueue(first, p.maxFullEvaluations, true, () => true);
+    // 2 巡目以降：1 巡目で暫定 3 位に近かった組（差が 1 台以内）だけ、ほかの開始位置も評価する
+    const more = rounds
+      .slice(1)
+      .flat()
+      .map((s) => ({ s, best: groupBest.get(keyOf(s.params)) ?? -1 }))
+      .sort((x, y) => y.best - x.best || y.s.fast - x.s.fast)
+      .map(({ s }) => s);
+    await evaluateQueue(
+      more,
+      p.maxExtraFullEvaluations,
+      false,
+      (s, th) => (groupBest.get(keyOf(s.params)) ?? -1) >= th - 1,
+    );
   }
 
   return {

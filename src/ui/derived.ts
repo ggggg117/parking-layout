@@ -5,19 +5,10 @@
 import { useMemo } from 'react';
 import { resolveStandards, type DeepPartial, type Standards } from '../config/standards';
 import type { ManualEdits } from '../domain/project';
-import type {
-  Building,
-  CandidateParams,
-  Entrance,
-  Exclusion,
-  Site,
-  Warning,
-} from '../domain/types';
+import type { Building, Exclusion, Site, Warning } from '../domain/types';
 import { computeBuildable, type Buildable } from '../layout/buildable';
 import { checkInputs } from '../layout/inputChecks';
-import { placeCandidate, type CandidateLayout } from '../layout/pipeline';
 import { useProjectStore } from '../store/projectStore';
-import { useUiStore } from '../store/uiStore';
 
 let lastStandards: { overrides: DeepPartial<Standards>; result: Standards } | null = null;
 
@@ -76,49 +67,4 @@ export function useInputWarnings(buildable: Buildable | null): Warning[] {
   const std = useStandards();
   const project = useProjectStore((s) => s.project);
   return useMemo(() => checkInputs(project, std, buildable), [project, std, buildable]);
-}
-
-type LayoutDeps = [
-  Buildable,
-  Site,
-  Building | null,
-  readonly Entrance[],
-  readonly Exclusion[],
-  boolean,
-  Standards,
-  CandidateParams,
-];
-
-let lastLayout: { deps: LayoutDeps; result: CandidateLayout } | null = null;
-
-function layoutFor(deps: LayoutDeps): CandidateLayout {
-  if (lastLayout && lastLayout.deps.every((d, i) => d === deps[i])) return lastLayout.result;
-  const [buildable, site, building, entrances, exclusions, feeCharged, std, params] = deps;
-  const result = placeCandidate(
-    { site, building, entrances, exclusions, feeCharged },
-    params,
-    std,
-    buildable,
-  );
-  lastLayout = { deps, result };
-  return result;
-}
-
-/** 1 つの候補の配置と集計（M3）。敷地がなければ null */
-export function useLayout(): CandidateLayout | null {
-  const std = useStandards();
-  const buildable = useBuildable();
-  const site = useProjectStore((s) => s.project.site);
-  const building = useProjectStore((s) => s.project.building);
-  const entrances = useProjectStore((s) => s.project.entrances);
-  const exclusions = useProjectStore((s) => s.project.exclusions);
-  const feeCharged = useProjectStore((s) => s.project.feeCharged);
-  const candidate = useUiStore((s) => s.candidate);
-  return useMemo(
-    () =>
-      site && buildable
-        ? layoutFor([buildable, site, building, entrances, exclusions, feeCharged, std, candidate])
-        : null,
-    [buildable, site, building, entrances, exclusions, feeCharged, std, candidate],
-  );
 }

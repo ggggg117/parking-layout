@@ -76,6 +76,8 @@ export interface EvalContext {
   /** 建物の正面の辺の中点と外向きの法線（Q13-7） */
   front: { point: Vec2; normal: Vec2 } | null;
   siteAreaM2: number;
+  /** 敷地の重心（建物も出入口もないときの、車いす使用者用区画を寄せる先） */
+  siteCentroid: Vec2;
 }
 
 export function createEvalContext(
@@ -102,6 +104,7 @@ export function createEvalContext(
       ? { point: buildingSideMidpoint(b, 'front'), normal: buildingSideNormal(b, 'front') }
       : null,
     siteAreaM2: polygonArea(input.site.boundary),
+    siteCentroid: ringCentroid(ring),
   };
 }
 
@@ -487,10 +490,11 @@ function attempt(ctx: EvalContext, params: CandidateParams, firstDir: 1 | -1): A
     ...packed.flatMap((a) => aisleRects(a)),
     ...connectors.flatMap((c) => aisleRects({ centerline: c.path, widthM: c.widthM })),
   ];
-  const target = ctx.walkTarget;
+  // 車いす使用者用区画を寄せる先：建物の入口（なければ最初の出入口、それもなければ敷地の重心）
+  const target = ctx.walkTarget ?? ctx.siteCentroid;
   const metric = (s: PackedStall): { crosses: number; walk: number } => {
-    if (!target) return { crosses: 0, walk: 0 };
     const mid = scale(add(s.front[0], s.front[1]), 0.5);
+    if (!ctx.walkTarget) return { crosses: 0, walk: distance(mid, target) };
     const path = walkPath(mid, target, ctx.buildingRing);
     return {
       crosses: countCrossings([ringCentroid(s.polygon), ...path.slice(1)], bands),
@@ -515,7 +519,7 @@ function attempt(ctx: EvalContext, params: CandidateParams, firstDir: 1 | -1): A
         break;
       }
       shortfall = have < need ? { need, have } : null;
-      if (iter === cap || !target) break;
+      if (iter === cap) break;
       if (have > need) {
         // 必要数が減った：歩行距離の最も長いものを戻す
         const far = accs.map((x) => ({ x, m: metric(x.s) })).sort((p, q) => q.m.walk - p.m.walk)[0];

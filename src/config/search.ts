@@ -22,8 +22,15 @@ export interface SearchParams {
   refineOffsetRangeM: number;
   /** 開始位置を細かく探す候補の数（駐車角度ごと） */
   refineOffsetTop: number;
-  /** 完全評価（動線・車いす・評価）をする候補の数の上限（性能のための打ち切り） */
+  /**
+   * 完全評価をする開始位置の数（軸の角度と横断車路のモードの組ごと、配置直後の台数の多い順）。
+   * 配置直後の台数が同じでも、コネクタ・行き止まりの処理の後の台数は開始位置で変わるため、1 つに絞らない
+   */
+  fullOffsetsPerAxisMode: number;
+  /** 完全評価（動線・車いす・評価）をする候補の数の上限（性能のための打ち切り。駐車角度ごと） */
   maxFullEvaluations: number;
+  /** 2 番目以降の開始位置の完全評価の上限（駐車角度ごと。1 巡目で暫定 3 位に近かった組だけ） */
+  maxExtraFullEvaluations: number;
   /** 上位 3 案の軸の角度の差の下限 [deg]（仕様 7.7：10°） */
   diversityDeg: number;
   /** 案の数（仕様：上位 3 案） */
@@ -46,7 +53,9 @@ export const SEARCH: SearchParams = {
   refineOffsetStepM: 0.1,
   refineOffsetRangeM: 0.4,
   refineOffsetTop: 12,
+  fullOffsetsPerAxisMode: 3,
   maxFullEvaluations: 160,
+  maxExtraFullEvaluations: 40,
   diversityDeg: 10,
   planCount: 3,
   batchSize: 50,
