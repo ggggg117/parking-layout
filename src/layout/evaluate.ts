@@ -4,8 +4,10 @@
  *   1. 島ごとに列モジュールを並べ、主車路・横断車路を決める（packer.frameIsland）
  *   2. 出入口から最寄りの車路までコネクタを通す。到達できない島があれば、島どうしをつなぐ（connectors.ts）
  *   3. 車路のグラフを作り、入口から来て出口へ抜けられる区間を求める（graph.ts・circulation.ts）
- *      角度付きの案で一方通行が成り立たなければ、向きを反転して再試行する。それでも駄目なら除外（Q11）
- *   4. コネクタを障害物にして列を詰め直す。通れない車路に面した区画は置かない（UNREACHABLE_REMOVED）
+ *      角度付きの案は、網全体から一方通行の向きを決める（orientation.ts）。一方通行が原因で通れない
+ *      主車路（橋・行き止まり）が残れば除外（Q11・DECISIONS M4-Q1）
+ *   4. コネクタを障害物にして列を詰め直す。通れない車路（向きに関係なく出入口からつながらない主車路を
+ *      含む。DECISIONS P6）とそこに面した区画は置かない（UNREACHABLE_REMOVED）
  *   5. 長い行き止まりに転回スペースを置くか、短くする（削除される台数が少ない方。DEAD_END_FIXED）
  *   6. 曲がりの扇形に重なる区画を削除する（TURNING_CUT）
  *   7. 車いす使用者用区画に置き換える（accessible.ts）。必要数に足りなければ除外（ACCESSIBLE_SHORTFALL）
@@ -53,6 +55,7 @@ import {
 } from './connectors';
 import { buildGraph, type GEdge, type Graph, type NetAisle, type NetEntrance } from './graph';
 import { intersectIntervals, mergeIntervals, type Interval } from './intervals';
+import { ONE_WAY_CAUSE_MESSAGE, type ExclusionCause } from './exclusion';
 import { aisleRects, computeMetrics, layoutWarnings } from './metrics';
 import {
   effectiveCrossMode,
@@ -137,6 +140,8 @@ export interface Evaluation {
   result: LayoutResult;
   /** 探索の結果から除く理由（7.7 の 1、Q11）。null なら有効な案 */
   excluded: Extract<WarningCode, 'ONE_WAY_UNSOLVABLE' | 'ACCESSIBLE_SHORTFALL'> | null;
+  /** 除外の原因の内訳（excluded が null なら null） */
+  cause: ExclusionCause | null;
   secondary: Secondary;
   /** 配置直後の台数（参考） */
   fast: number;
@@ -205,6 +210,8 @@ interface Attempt {
   oneWayFail: boolean;
   /** つながっている島の主車路のうち、一方通行のために通れない長さ [m]（切れ端を除く） */
   unservedM: number;
+  /** 向きに関係なく出入口からつながらないため除いた主車路の数（DECISIONS P6） */
+  disconnectedMains: number;
   warnings: Warning[];
   rejected: number;
   accessibleShortfall: { need: number; have: number } | null;
@@ -359,10 +366,10 @@ function attempt(ctx: EvalContext, params: CandidateParams, net: Network): Attem
   // 3. 通れる区間と一方通行の確認
   const ranges = usableRanges(g, an);
   const reached = reachedIslands();
-  // 向きを無視して出入口からつながっている島（一方通行のために通れない島も含む）
+  // 向きを無視して出入口からつながっている島（一方通行のために通れない島も含む）とノード
   const connected = new Set<number>(reached);
+  const seen = g.nodes.map((nd) => nd.entrance);
   {
-    const seen = g.nodes.map((nd) => nd.entrance);
     const queue = seen.flatMap((v, i) => (v ? [i] : []));
     while (queue.length > 0) {
       const u = queue.pop() as number;
@@ -378,23 +385,29 @@ function attempt(ctx: EvalContext, params: CandidateParams, net: Network): Attem
       }
     }
   }
-  // 一方通行で通れない主車路：つながっている島の主車路ごとに、通れる長さ（切れ端を除く）を測る
+  // 主車路ごとに、通れる長さ（切れ端を除く）を測る（つながっている島の主車路だけ）
   let oneWayFail = false;
   let unservedM = 0;
-  if (params.stallAngleDeg !== 90 && hasEntrances) {
+  let disconnectedMains = 0;
+  if (hasEntrances) {
     const served = new Map<string, number>();
     const total = new Map<string, number>();
+    /** 向きを無視して出入口からたどれる主車路 */
+    const linked = new Set<string>();
     g.edges.forEach((e, i) => {
       if (e.kind !== 'main' || an.stub[i]) return;
       const isl = islandOf.get(e.aisleId);
       if (isl === undefined || !connected.has(isl)) return;
       total.set(e.aisleId, (total.get(e.aisleId) ?? 0) + e.len);
       if (an.usable[i]) served.set(e.aisleId, (served.get(e.aisleId) ?? 0) + e.len);
+      if (seen[e.a] || seen[e.b]) linked.add(e.aisleId);
     });
     // 成立の条件（M0 設計レビュー 5.7・Q11）：出入口からつながる島のすべての主車路に、
     // 入口から入って出口へ抜けられる区間（切れ端を除く）がある
     // ただし、切れ端だけの主車路と、交わる車路の帯の外の長さが区画 1 台の幅 P に満たない主車路
-    // （区画を面させられない細片）は除く（DECISIONS M4-Q1）
+    // （区画を面させられない細片）は除く（DECISIONS M4-Q1）。
+    // 向きに関係なく出入口からつながらない主車路は、90° の案と同じく、その車路と区画を除いて
+    // 案を残す（DECISIONS P6・案 C）。一方通行が原因で通れないもの（橋・行き止まり）は除外する
     for (const i of connected) {
       const f = frames[i] as IslandFrame;
       for (const a of f.aisles) {
@@ -402,6 +415,11 @@ function attempt(ctx: EvalContext, params: CandidateParams, net: Network): Attem
         const t = total.get(a.key) ?? 0;
         if (t <= EPS_M) continue;
         if (aisleFrontage(g, a.key) < f.dims.P - EPS_M) continue;
+        if (!linked.has(a.key)) {
+          disconnectedMains++;
+          continue;
+        }
+        if (params.stallAngleDeg === 90) continue;
         const sv = served.get(a.key) ?? 0;
         if (sv <= EPS_M) oneWayFail = true;
         unservedM += Math.max(0, t - sv);
@@ -462,12 +480,17 @@ function attempt(ctx: EvalContext, params: CandidateParams, net: Network): Attem
   if (hasEntrances) {
     const before = slotCount(layoutAll(false));
     const after = slotCount(layouts);
+    const parts: string[] = [];
+    if (disconnectedMains > 0) {
+      parts.push(`出入口からつながらない主車路 ${disconnectedMains} 本を除きました。`);
+    }
     if (before > after) {
-      warnings.push({
-        code: 'UNREACHABLE_REMOVED',
-        severity: 'info',
-        message: `出入口から到達できない（または出口へ抜けられない）車路に面した区画 ${before - after} 台を置いていません。`,
-      });
+      parts.push(
+        `出入口から到達できない（または出口へ抜けられない）車路に面した区画 ${before - after} 台を置いていません。`,
+      );
+    }
+    if (parts.length > 0) {
+      warnings.push({ code: 'UNREACHABLE_REMOVED', severity: 'info', message: parts.join('') });
     }
     frames.forEach((f, i) => {
       if (f.aisles.length > 0 && !connected.has(i)) {
@@ -688,6 +711,7 @@ function attempt(ctx: EvalContext, params: CandidateParams, net: Network): Attem
     deadEndCount: deadEnds.length,
     oneWayFail,
     unservedM,
+    disconnectedMains,
     warnings,
     rejected,
     accessibleShortfall: shortfall,
@@ -766,6 +790,8 @@ export function evaluateCandidate(ctx: EvalContext, params: CandidateParams): Ev
   const net = buildNetwork(ctx, params, 1);
   const base = attempt(ctx, params, net);
   const atts: Attempt[] = [base];
+  /** 交互の向きの網での向き付けの結果（除外の原因の内訳に使う） */
+  let baseOutcome: OrientationOutcome | null = null;
   if (params.stallAngleDeg !== 90 && net.hasEntrances) {
     const seen = new Set<string>([networkSignature(net)]);
     const tryNet = (n: Network): Attempt | null => {
@@ -776,15 +802,17 @@ export function evaluateCandidate(ctx: EvalContext, params: CandidateParams): Ev
       atts.push(a);
       return a;
     };
-    const tryOrientations = (n: Network): void => {
+    const tryOrientations = (n: Network): OrientationOutcome => {
       const ori = orientationsFor(n);
-      if (ori.kind !== 'solutions') return;
-      for (const dirs of ori.solutions) tryNet(redirectNetwork(n, dirs));
+      if (ori.kind === 'solutions')
+        for (const dirs of ori.solutions) tryNet(redirectNetwork(n, dirs));
+      return ori;
     };
-    tryOrientations(net);
-    // 交互の向きで通れない主車路が残るときは、従来どおり交互の向きを反転した網も作る。
-    // 列の並べ方（planStrips）は向きで変わるので、形の違う網になることがある。その網でも向き付けを探す
-    if (base.oneWayFail || base.unservedM > EPS_M) {
+    baseOutcome = tryOrientations(net);
+    // 交互の向きで通れない主車路（向きに関係なくつながらない主車路を含む）が残るときは、従来どおり
+    // 交互の向きを反転した網も作る。列の並べ方（planStrips）は向きで変わるので、形の違う網に
+    // なることがある。その網でも向き付けを探す
+    if (base.oneWayFail || base.unservedM > EPS_M || base.disconnectedMains > 0) {
       const net2 = buildNetwork(ctx, params, -1);
       tryNet(net2);
       tryOrientations(net2);
@@ -803,13 +831,28 @@ export function evaluateCandidate(ctx: EvalContext, params: CandidateParams): Ev
   const keys = atts.map(key);
   const bestKey = keys.reduce((b, k) => (cmpKey(k, b) < 0 ? k : b));
   const oneWayUnsolvable = atts.every((a) => a.oneWayFail);
+  const oneWayCause = oneWayUnsolvable ? oneWayCauseOf(baseOutcome) : null;
   let best: Evaluation | null = null;
   atts.forEach((a, i) => {
     if (cmpKey(keys[i] as number[], bestKey) !== 0) return;
-    const ev = finalize(ctx, params, a, oneWayUnsolvable);
+    const ev = finalize(ctx, params, a, oneWayCause);
     if (!best || compareScore(ev.result.scoreVector, best.result.scoreVector) < 0) best = ev;
   });
-  return best ?? finalize(ctx, params, base, oneWayUnsolvable);
+  return best ?? finalize(ctx, params, base, oneWayCause);
+}
+
+/**
+ * 一方通行が成り立たない原因（交互の向きの網での向き付けの結果から）。
+ * 向き付けが見つかっても通れない主車路が残るのは、その主車路が行き止まりの枝にある（核の外）とき
+ */
+function oneWayCauseOf(o: OrientationOutcome | null): ExclusionCause {
+  if (!o) return 'oneWayDeadEnd';
+  if (o.kind === 'exhausted') return 'oneWaySearchLimit';
+  if (o.kind === 'infeasible') {
+    if (o.reason === 'bridge') return 'oneWayBridge';
+    if (o.reason === 'not-strong') return 'oneWayFixedEntrance';
+  }
+  return 'oneWayDeadEnd';
 }
 
 /** 8：区画の番号・集計・警告・評価 */
@@ -817,7 +860,8 @@ function finalize(
   ctx: EvalContext,
   params: CandidateParams,
   att: Attempt,
-  oneWayUnsolvable: boolean,
+  /** 一方通行が成り立たない原因（成り立てば null） */
+  oneWayCause: ExclusionCause | null,
 ): Evaluation {
   const { std, input } = ctx;
 
@@ -893,20 +937,23 @@ function finalize(
     ...att.warnings,
   ];
   let excluded: Evaluation['excluded'] = null;
-  if (oneWayUnsolvable) {
+  let cause: ExclusionCause | null = null;
+  if (oneWayCause) {
     excluded = 'ONE_WAY_UNSOLVABLE';
+    cause = oneWayCause;
     warnings.push({
       code: 'ONE_WAY_UNSOLVABLE',
       severity: 'warn',
-      message:
-        '一方通行の向きを反転しても、すべての主車路に入口から到達して出口へ抜けることができません（この案は候補から除きます）。',
+      message: ONE_WAY_CAUSE_MESSAGE[oneWayCause === 'accessible' ? 'oneWayDeadEnd' : oneWayCause],
     });
   } else if (att.accessibleShortfall) {
     excluded = 'ACCESSIBLE_SHORTFALL';
+    cause = 'accessible';
   }
 
   return {
     excluded,
+    cause,
     secondary,
     fast: fastCount(ctx, params),
     result: {

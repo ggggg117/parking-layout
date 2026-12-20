@@ -23,6 +23,7 @@ import type {
 import { buildingAxes } from '../domain/building';
 import { axisAngleDiffDeg, radToDeg } from '../geo/vec';
 import { edgeAxisDeg, normalizeAxisDeg } from './axis';
+import { emptyExclusionCounts, type ExclusionCause, type ExclusionCounts } from './exclusion';
 import { candidateId } from './pipeline';
 import { compareScore, selectDiverse } from './scoring';
 import { mainAisleSpec, minAreaPerStall, stallDims } from './stallGeometry';
@@ -30,6 +31,8 @@ import { mainAisleSpec, minAreaPerStall, stallDims } from './stallGeometry';
 export interface FullEval {
   result: LayoutResult;
   excluded: string | null;
+  /** 除外の原因の内訳（excluded が null なら null） */
+  cause: ExclusionCause | null;
 }
 
 export interface Evaluator {
@@ -54,6 +57,8 @@ export interface SearchResult {
   fullCount: number;
   /** 完全評価して、除外した候補の数（一方通行が成り立たない・車いす使用者用区画が足りない） */
   excludedCount: number;
+  /** 除外した候補の原因の内訳（DECISIONS P6） */
+  excludedBy: ExclusionCounts;
   /** 枝刈りで飛ばした駐車角度 */
   prunedAngles: StallAngle[];
   elapsedMs: number;
@@ -163,6 +168,7 @@ export async function runSearch(
   let fastCount = 0;
   let fullCount = 0;
   let excludedCount = 0;
+  const excludedBy = emptyExclusionCounts();
   const prunedAngles: StallAngle[] = [];
   const seenFull = new Set<string>();
 
@@ -358,8 +364,10 @@ export async function runSearch(
         for (const r of res.flat()) {
           fullCount++;
           used++;
-          if (r.excluded) excludedCount++;
-          else if (r.result.metrics.total > 0) {
+          if (r.excluded) {
+            excludedCount++;
+            if (r.cause) excludedBy[r.cause]++;
+          } else if (r.result.metrics.total > 0) {
             valid.push(r.result);
             const k = keyOf(r.result);
             groupBest.set(k, Math.max(groupBest.get(k) ?? 0, r.result.metrics.total));
@@ -394,6 +402,7 @@ export async function runSearch(
     fastCount,
     fullCount,
     excludedCount,
+    excludedBy,
     prunedAngles,
     elapsedMs: Date.now() - t0,
   };
