@@ -44,6 +44,7 @@ export function runSearchNow(): void {
     return;
   }
   const c = getClient();
+  const stallAngles = st.settings.stallAngles;
   results.start();
   c.run({
     input: {
@@ -54,11 +55,11 @@ export function runSearchNow(): void {
       feeCharged: st.feeCharged,
     },
     std: currentStandards(),
-    stallAngles: st.settings.stallAngles,
+    stallAngles,
     buildableAreaM2: buildable.areaM2,
     onProgress: (p) => useResultStore.getState().setProgress(p),
   }).then(
-    (r) => useResultStore.getState().finish(r),
+    (r) => useResultStore.getState().finish(r, stallAngles),
     (e: unknown) => {
       if (e instanceof SearchAborted) return;
       useResultStore.getState().fail(e instanceof Error ? e.message : String(e));

@@ -6,9 +6,10 @@
  */
 
 import type { CrossAisleMode, LayoutResult, StallAngle, Warning } from '../domain/types';
+import { EXCLUSION_CAUSES, EXCLUSION_CAUSE_LABEL } from '../layout/exclusion';
 import { mainAisleSpec, stallDims } from '../layout/stallGeometry';
 import { useProjectStore } from '../store/projectStore';
-import { selectedPlan, useResultStore } from '../store/resultStore';
+import { selectedPlan, useResultStore, type SearchStats } from '../store/resultStore';
 import { useUiStore } from '../store/uiStore';
 import { useStandards } from './derived';
 import { formatArea, formatLength } from './format';
@@ -71,6 +72,42 @@ function PlanCard({
         {CROSS_LABEL[plan.crossAisleMode]}
       </span>
     </button>
+  );
+}
+
+/** 案が 0 件のときの説明と、除外の原因の内訳（DECISIONS P6） */
+function NoPlans({ stats }: { stats: SearchStats }) {
+  const causes = EXCLUSION_CAUSES.filter((c) => stats.excludedBy[c] > 0);
+  const oneWay = causes.some((c) => c !== 'accessible');
+  const onlyAngled = stats.stallAngles.length > 0 && !stats.stallAngles.includes(90);
+  return (
+    <div className="warn small no-plans" data-testid="no-plans">
+      <p>
+        条件を満たす案が見つかりませんでした（{stats.stallAngles.join('°・')}°）。
+        {stats.fullCount === 0
+          ? '区画を置ける候補がありません。配置可能領域の広さを確認してください。'
+          : stats.excludedCount > 0
+            ? `動線を検証した候補 ${int.format(stats.fullCount)} 件のうち ${int.format(stats.excludedCount)} 件を除外しました。`
+            : ''}
+      </p>
+      {causes.length > 0 && (
+        <>
+          <p className="no-plans-head">除外の原因の内訳</p>
+          <ul className="no-plans-causes" data-testid="no-plans-causes">
+            {causes.map((c) => (
+              <li key={c} data-cause={c}>
+                {EXCLUSION_CAUSE_LABEL[c]}：{int.format(stats.excludedBy[c])} 件
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <p>
+        {oneWay && onlyAngled
+          ? '角度付き（一方通行）の案は、すべての主車路を入口から出口へ回れる網にできないと除外します。90° も探索に含めるか、出入口の位置・種類（入口・出口）を見直してください。'
+          : '出入口の位置・種類と、配置可能領域を確認してください。'}
+      </p>
+    </div>
   );
 }
 
@@ -178,15 +215,7 @@ export function PlansPanel() {
           ))}
         </div>
       ) : (
-        status === 'done' && (
-          <p className="warn small" data-testid="no-plans">
-            条件を満たす案が見つかりませんでした。
-            {stats && stats.excludedCount > 0
-              ? `（一方通行が成り立たない、または車いす使用者用区画が足りない候補 ${stats.excludedCount} 件を除外）`
-              : ''}
-            出入口の位置・種類と、配置可能領域を確認してください。
-          </p>
-        )
+        status === 'done' && stats && <NoPlans stats={stats} />
       )}
       {plans.length > 0 && plans.length < 3 && status === 'done' && (
         <p className="muted small">

@@ -515,3 +515,16 @@ table.grid.form th.wrap {
 .map-label.stall-number.faded {
   opacity: 0.4;
 }
+
+.no-plans p {
+  margin: 0.25rem 0;
+}
+
+.no-plans-head {
+  font-weight: 600;
+}
+
+.no-plans-causes {
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+}
