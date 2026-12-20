@@ -10,7 +10,8 @@ import { writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { STANDARDS } from '../../src/config/standards';
 import { createEvalContext, evaluateCandidate } from '../../src/layout/evaluate';
-import { DXF_LAYERS, buildDxf, readableAngleDeg } from '../../src/export/dxf';
+import { DXF_LAYERS, DXF_STYLE, buildDxf, readableAngleDeg } from '../../src/export/dxf';
+import type { Vec2 } from '../../src/geo/vec';
 import { drawingBounds, drawingData } from '../../src/export/drawingData';
 import { loadFixture } from './fixtureLoader';
 
@@ -137,6 +138,29 @@ describe('DXF の出力', () => {
     expect(onLayer('DIM', 'LINE')).toHaveLength(data.edges.length * 5);
     const dimTexts = onLayer('DIM', 'TEXT').map((e) => e.codes.find(([c]) => c === 1)?.[1]);
     expect(dimTexts.sort()).toEqual(['30.00', '30.00', '50.00', '50.00']);
+  });
+
+  it('出入口の番号は敷地の内側に置き、辺の寸法の文字と重ならない', () => {
+    const pos = (e: Entity): Vec2 => {
+      const num = (c: number): number => Number(e.codes.find(([cc]) => cc === c)?.[1]);
+      // 中央寄せの文字は、位置合わせの点（11・21）が文字の中心
+      return Number.isFinite(num(11)) ? { x: num(11), y: num(21) } : { x: num(10), y: num(20) };
+    };
+    const label = onLayer('TEXT', 'TEXT').find((e) =>
+      e.codes.some(([c, v]) => c === 1 && v.startsWith('E1 ')),
+    );
+    if (!label) throw new Error('entrance label');
+    const p = pos(label);
+    const b = drawingBounds(data);
+    expect(p.x).toBeGreaterThan(b.minX);
+    expect(p.x).toBeLessThan(b.maxX);
+    expect(p.y).toBeGreaterThan(b.minY);
+    expect(p.y).toBeLessThan(b.maxY);
+    const minGap = DXF_STYLE.dimTextHeightM + DXF_STYLE.entranceTextHeightM;
+    for (const d of onLayer('DIM', 'TEXT')) {
+      const q = pos(d);
+      expect(Math.hypot(p.x - q.x, p.y - q.y)).toBeGreaterThan(minGap);
+    }
   });
 
   it('座標は平面直角座標のまま（敷地の頂点がそのまま出る）', () => {

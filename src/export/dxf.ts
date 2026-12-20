@@ -181,11 +181,9 @@ export function buildDxf(d: DrawingData, meta: DxfMeta): string {
     );
   }
   for (const en of d.entrances) {
+    // 敷地の内側（出入口からの通路の上）に置く。外側は辺の寸法の文字と重なるため
     const n = edgeOf(en.start) ?? edgeOf(en.end) ?? { x: 0, y: 0 };
-    const mid = add(
-      scale(add(en.start, en.end), 0.5),
-      scale(n, st.entranceTickM + st.entranceTextHeightM),
-    );
+    const mid = add(scale(add(en.start, en.end), 0.5), scale(n, -st.entranceTextHeightM));
     dw.drawText(
       mid.x,
       mid.y,
