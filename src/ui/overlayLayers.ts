@@ -1,6 +1,7 @@
 /**
- * 地図の重ね表示（MapLibre の GeoJSON レイヤー）：配置可能領域、セットバックの線、建物と歩行帯、
- * 建物の入口、敷地の出入口の開口。React には依存しない。座標は経緯度で受け取る。
+ * 地図の重ね表示（MapLibre の GeoJSON レイヤー）：配置可能領域、配置（区画・車路・一方通行の矢印）、
+ * セットバックの線、建物と歩行帯、建物の入口、敷地の出入口の開口。React には依存しない。
+ * 座標は経緯度で受け取る。
  *
  * Terra Draw のレイヤー（td-polygon など）より下に置き、敷地の頂点の操作を妨げないようにする。
  */
@@ -27,6 +28,14 @@ export interface OverlayData {
   /** 出入口の開口（線分）と種類 */
   entrances: Array<{ id: string; line: [LngLat, LngLat]; kind: 'in' | 'out' | 'both' }>;
   showBuildable: boolean;
+  /** 1 つの候補の配置（M3）。表示しないときは null */
+  layout: LayoutOverlay | null;
+}
+
+export interface LayoutOverlay {
+  stalls: PolygonCoords[];
+  aisles: Array<{ coords: PolygonCoords; kind: 'main' | 'cross' | 'connector' }>;
+  arrows: PolygonCoords[];
 }
 
 export const OVERLAY_COLORS = {
@@ -37,6 +46,10 @@ export const OVERLAY_COLORS = {
   building: '#495057',
   entrance: { in: '#1971c2', out: '#c2255c', both: '#5f3dc4' },
   corner: '#d6336c',
+  stall: '#0c8599',
+  aisle: '#868e96',
+  crossAisle: '#5c677d',
+  arrow: '#2f9e44',
 } as const;
 
 /** 建物のレイヤーの id（ドラッグの判定に使う） */
@@ -51,6 +64,9 @@ const SOURCES = [
   'pl-building-entrance',
   'pl-entrances',
   'pl-corners',
+  'pl-aisles',
+  'pl-stalls',
+  'pl-arrows',
 ] as const;
 
 type SourceId = (typeof SOURCES)[number];
@@ -97,6 +113,40 @@ export class OverlayLayers {
       type: 'fill',
       source: 'pl-fragments',
       paint: { 'fill-color': OVERLAY_COLORS.fragment, 'fill-opacity': 0.35 },
+    });
+    // 配置（M3）：車路 → 区画 → 矢印の順に重ねる
+    add({
+      id: 'pl-aisles-fill',
+      type: 'fill',
+      source: 'pl-aisles',
+      paint: {
+        'fill-color': [
+          'match',
+          ['get', 'kind'],
+          'cross',
+          OVERLAY_COLORS.crossAisle,
+          OVERLAY_COLORS.aisle,
+        ],
+        'fill-opacity': 0.35,
+      },
+    });
+    add({
+      id: 'pl-stalls-fill',
+      type: 'fill',
+      source: 'pl-stalls',
+      paint: { 'fill-color': OVERLAY_COLORS.stall, 'fill-opacity': 0.22 },
+    });
+    add({
+      id: 'pl-stalls-line',
+      type: 'line',
+      source: 'pl-stalls',
+      paint: { 'line-color': OVERLAY_COLORS.stall, 'line-width': 1.2 },
+    });
+    add({
+      id: 'pl-arrows-fill',
+      type: 'fill',
+      source: 'pl-arrows',
+      paint: { 'fill-color': OVERLAY_COLORS.arrow, 'fill-opacity': 0.9 },
     });
     add({
       id: 'pl-setback-line',
@@ -185,6 +235,16 @@ export class OverlayLayers {
     this.setData('pl-buildable', polygonFeatures(d.showBuildable ? d.buildable : []));
     this.setData('pl-fragments', polygonFeatures(d.showBuildable ? d.fragments : []));
     this.setData('pl-setback', polygonFeatures(d.setback));
+    this.setData('pl-stalls', polygonFeatures(d.layout?.stalls ?? []));
+    this.setData('pl-arrows', polygonFeatures(d.layout?.arrows ?? []));
+    this.setData('pl-aisles', {
+      type: 'FeatureCollection',
+      features: (d.layout?.aisles ?? []).map((a) => ({
+        type: 'Feature',
+        properties: { kind: a.kind },
+        geometry: { type: 'Polygon', coordinates: a.coords.map(close) },
+      })),
+    });
     this.setData('pl-walkway', polygonFeatures(d.walkway ? [d.walkway] : []));
     this.setData('pl-building', polygonFeatures(d.building ? [d.building] : []));
     this.setData('pl-building-entrance', {

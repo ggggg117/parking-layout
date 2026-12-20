@@ -3,7 +3,7 @@
 店舗用地の駐車場レイアウトを自動で設計する Web アプリ（開発中）。
 
 - 公開版：https://ggggg117.github.io/parking-layout/ （main を GitHub Actions でビルドして GitHub Pages に公開）
-- 進み具合：M2（建物・出入口・除外エリア・配置可能領域）まで
+- 進み具合：M3（1 つの角度での配置と集計）まで
 
 本ツールの結果は参考値です。最終確認は設計者が行ってください。
 
@@ -36,6 +36,7 @@ npm run format:check
 | `docs/DECISIONS.md`        | 決定事項の記録（設計書と食い違う場合はこちらを優先） |
 | `docs/M1_report.md`        | M1 の完了報告                                        |
 | `docs/M2_report.md`        | M2 の完了報告                                        |
+| `docs/M3_report.md`        | M3 の完了報告                                        |
 
 ## 出典
 

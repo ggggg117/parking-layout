@@ -434,3 +434,22 @@ table.grid tr.corner td:first-child {
     white-space: normal;
   }
 }
+
+/* 集計の表（M3）：長い項目名と値は折り返す */
+table.grid.metrics {
+  table-layout: fixed;
+}
+
+table.grid.metrics th {
+  width: 45%;
+}
+
+table.grid.metrics th,
+table.grid.metrics td,
+table.grid.form td[colspan] {
+  white-space: normal;
+}
+
+table.grid.form th.wrap {
+  white-space: normal;
+}
