@@ -39,6 +39,7 @@ import { requiredAccessible, convertSlot, revertSlot } from './accessible';
 import { computeBuildable, type Buildable } from './buildable';
 import {
   aisleFrontage,
+  junctionSpan,
   analyze,
   findDeadEnds,
   turnaroundRect,
@@ -353,6 +354,44 @@ function orientationsFor(net: Network): OrientationOutcome {
       maxSteps: CIRCULATION.orientationMaxSteps,
     },
   );
+}
+
+/**
+ * 成立の判定から外した細片の主車路（DECISIONS M4-Q1-5：切れ端だけのもの、交わる車路の帯の外の長さが
+ * 区画 1 台の幅 P に満たないもの）と、そのうち出力に残す範囲。ほかの車路と交わる点が 2 つ以上なら、
+ * そのあいだを両端で交わる車路の帯の外の縁まで残し、1 つ以下なら null（描かない）。
+ * 区画の面していない細片を車路として描くと、行き止まりの短い車路と、流れに合わない向きの矢印に
+ * 見えるため（DECISIONS M5-Q1-2）。区画が面しているものは、呼び出し側で細片から外す
+ */
+function fragmentSpans(
+  g: Graph,
+  an: { stub: readonly boolean[] },
+  frames: readonly IslandFrame[],
+): Map<string, Interval | null> {
+  const inGraph = new Set<string>();
+  const nonStub = new Map<string, number>();
+  g.edges.forEach((e, i) => {
+    if (e.kind !== 'main') return;
+    inGraph.add(e.aisleId);
+    if (!an.stub[i]) nonStub.set(e.aisleId, (nonStub.get(e.aisleId) ?? 0) + e.len);
+  });
+  const out = new Map<string, Interval | null>();
+  for (const f of frames) {
+    for (const a of f.aisles) {
+      if (a.kind !== 'main' || !inGraph.has(a.key)) continue;
+      const t = nonStub.get(a.key) ?? 0;
+      if (t > EPS_M && aisleFrontage(g, a.key) >= f.dims.P - EPS_M) continue;
+      // 交わる点が 2 つ以上なら、そのあいだを、両端で交わる車路の帯の外の縁まで残す
+      const j = junctionSpan(g, a.key);
+      out.set(
+        a.key,
+        j && j.span[1] - j.span[0] > EPS_M
+          ? [j.span[0] - j.halfWidth[0], j.span[1] + j.halfWidth[1]]
+          : null,
+      );
+    }
+  }
+  return out;
 }
 
 /** 3〜7：網を調べ、列を詰め直し、行き止まり・回転・車いす使用者用区画を処理する */
@@ -679,18 +718,29 @@ function attempt(ctx: EvalContext, params: CandidateParams, net: Network): Attem
     });
   }
 
-  // 出力する車路：通れるものだけ（短くしたものは中心線も短くする）
+  // 出力する車路：通れるものだけ（短くしたものは中心線も短くする）。
+  // 細片の主車路は、ほかの車路と交わる点のあいだ（両端は交わる車路の帯の外の縁まで）だけを残す
+  // （行き止まりの細片は描かない）。ただし、区画が面している主車路は細片として扱わない
+  // （区画の前の車路を消さない）
+  const fragments = fragmentSpans(g, an, frames);
+  const faced = new Set(flat(rowCache).map((s) => s.aisleKey));
   const aisles: Aisle[] = [];
   for (const a of packed) {
     if (hasEntrances && (ranges.get(a.key)?.length ?? 0) === 0) continue;
-    let centerline = a.centerline;
+    const len = distance(a.centerline[0] as Vec2, a.centerline[1] as Vec2);
+    let keep: Interval = [0, len];
     const t = truncated.get(a.key);
-    if (t) {
-      const len = distance(a.centerline[0] as Vec2, a.centerline[1] as Vec2);
-      const s0 = Math.max(0, t[0]);
-      const s1 = Math.min(len, t[1]);
-      centerline = [pointAtS(a.centerline, s0), pointAtS(a.centerline, s1)];
+    if (t) keep = [Math.max(keep[0], t[0]), Math.min(keep[1], t[1])];
+    const span = faced.has(a.key) ? undefined : fragments.get(a.key);
+    if (span !== undefined) {
+      if (span === null) continue;
+      keep = [Math.max(keep[0], span[0]), Math.min(keep[1], span[1])];
     }
+    if (keep[1] - keep[0] <= EPS_M) continue;
+    const centerline =
+      keep[0] <= EPS_M && keep[1] >= len - EPS_M
+        ? a.centerline
+        : [pointAtS(a.centerline, keep[0]), pointAtS(a.centerline, keep[1])];
     aisles.push({
       id: a.key,
       kind: a.kind,
