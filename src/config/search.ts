@@ -1,0 +1,81 @@
+/**
+ * 探索と動線の検証の計算上のパラメータ（法規の基準値ではない。基準値は standards.ts）。
+ * 仕様 7.4 の値と、実装で決めた値（理由をコメントに書く）。
+ */
+
+import type { StallAngle } from '../domain/types';
+
+export interface SearchParams {
+  /** 粗い探索の軸の角度の刻み [deg]（仕様 7.4：5°） */
+  coarseAngleStepDeg: number;
+  /** 敷地・建物の辺の角度を候補に加えるとき、既存の角度とこの差以内なら重複として除く [deg] */
+  angleDedupDeg: number;
+  /** 細かい探索で前後を探す、上位の角度の数（仕様 7.4：上位 10 角度） */
+  refineTopAngles: number;
+  /** 細かい探索の範囲と刻み [deg]（仕様 7.4：±4° を 1° 刻み） */
+  refineAngleRangeDeg: number;
+  refineAngleStepDeg: number;
+  /** 開始位置の刻み [m]（仕様 7.4：0.5m） */
+  coarseOffsetStepM: number;
+  /** 上位の候補の開始位置の前後を探す刻み [m]（仕様 7.4：0.1m）と範囲 [m] */
+  refineOffsetStepM: number;
+  refineOffsetRangeM: number;
+  /** 開始位置を細かく探す候補の数（駐車角度ごと） */
+  refineOffsetTop: number;
+  /** 完全評価（動線・車いす・評価）をする候補の数の上限（性能のための打ち切り） */
+  maxFullEvaluations: number;
+  /** 上位 3 案の軸の角度の差の下限 [deg]（仕様 7.7：10°） */
+  diversityDeg: number;
+  /** 案の数（仕様：上位 3 案） */
+  planCount: number;
+  /** Worker に 1 回で渡す候補の数（設計書 §5.10：50 件程度） */
+  batchSize: number;
+  /** 完全評価の 1 回のバッチの大きさ（1 件が重いので小さくする） */
+  fullBatchSize: number;
+  /** Worker の数の上限（設計書 §5.10：hardwareConcurrency − 1、最大 8） */
+  maxWorkers: number;
+}
+
+export const SEARCH: SearchParams = {
+  coarseAngleStepDeg: 5,
+  angleDedupDeg: 0.5,
+  refineTopAngles: 10,
+  refineAngleRangeDeg: 4,
+  refineAngleStepDeg: 1,
+  coarseOffsetStepM: 0.5,
+  refineOffsetStepM: 0.1,
+  refineOffsetRangeM: 0.4,
+  refineOffsetTop: 12,
+  maxFullEvaluations: 160,
+  diversityDeg: 10,
+  planCount: 3,
+  batchSize: 50,
+  fullBatchSize: 4,
+  maxWorkers: 8,
+};
+
+export interface CirculationParams {
+  /** コネクタの幅を狭めるときの刻み [m]（DECISIONS Q7：通れる最大の幅を探す） */
+  connectorWidthStepM: number;
+  /** 通れる空間を w/2 だけ縮めるとき、この分だけ縮める量を減らす [m]（幅 4m の竿に幅 4m のコネクタを通すため） */
+  connectorErodeTolM: number;
+  /** 回転の検証で、円弧を分ける最大の角度 [deg] */
+  turnArcStepDeg: number;
+  /** 回転の検証をする曲がりの角度の範囲 [deg]（ほぼ直進とほぼ U ターンは除く） */
+  turnMinDeg: number;
+  turnMaxDeg: number;
+  /** 車いす使用者用区画の置き換えを繰り返す上限（設計書 R5） */
+  accessibleMaxIterations: number;
+}
+
+export const CIRCULATION: CirculationParams = {
+  connectorWidthStepM: 0.5,
+  connectorErodeTolM: 0.01,
+  turnArcStepDeg: 15,
+  turnMinDeg: 5,
+  turnMaxDeg: 175,
+  accessibleMaxIterations: 5,
+};
+
+/** 探索する駐車角度の既定値（仕様 7.4。設定で絞り込める） */
+export const DEFAULT_STALL_ANGLES: StallAngle[] = [90, 60, 45];

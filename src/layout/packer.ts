@@ -132,13 +132,20 @@ export function effectiveCrossMode(params: CandidateParams): CrossAisleMode {
 export const mainAisleKey = (islandKey: string, index: number, j: number): string =>
   `${islandKey}-a${index}-${j}`;
 
-export function frameIsland(
+interface Prepared {
+  R: PolygonM;
+  toLocal: (p: Vec2) => Vec2;
+  toWorld: (p: Vec2) => Vec2;
+  ctx: StripContext;
+}
+
+/** 島を列の座標系に回し、列モジュールの文脈を作る */
+function prepare(
   island: PolygonM,
-  islandKey: string,
   params: CandidateParams,
   std: Standards,
   opts: PackOptions,
-): IslandFrame {
+): Prepared {
   const { pivot } = opts;
   const toLocal = (p: Vec2): Vec2 => rotate(sub(p, pivot), -params.axisDeg);
   const toWorld = (p: Vec2): Vec2 => add(rotate(p, params.axisDeg), pivot);
@@ -156,8 +163,6 @@ export function frameIsland(
 
   const angle = params.stallAngleDeg;
   const dims = stallDims('standard', angle, std);
-  const aisle = mainAisleSpec(angle, std);
-  const cross = crossAisleSpec(angle, std);
   const entranceX =
     opts.entrancePoints.length > 0
       ? opts.entrancePoints.reduce((s, p) => s + toLocal(p).x, 0) / opts.entrancePoints.length
@@ -168,14 +173,42 @@ export function frameIsland(
     y0: yMin + params.offsetM,
     yMax,
     D: dims.D,
-    a: aisle.widthM,
+    a: mainAisleSpec(angle, std).widthM,
     P: dims.P,
     cot: dims.cot,
-    crossWidth: cross.widthM,
+    crossWidth: crossAisleSpec(angle, std).widthM,
     crossMode: effectiveCrossMode(params),
     entranceX,
     firstDir: opts.firstDir ?? 1,
   });
+  return { R, toLocal, toWorld, ctx };
+}
+
+/**
+ * 配置直後の台数（動的計画法の値。横断車路の分は引いてある）。
+ * 動線・車いすの処理で減ることはあっても増えないので、探索の枝刈りの上限に使う（C2）。
+ */
+export function fastIslandCount(
+  island: PolygonM,
+  params: CandidateParams,
+  std: Standards,
+  opts: PackOptions,
+): number {
+  return planStrips(prepare(island, params, std, opts).ctx).stalls;
+}
+
+export function frameIsland(
+  island: PolygonM,
+  islandKey: string,
+  params: CandidateParams,
+  std: Standards,
+  opts: PackOptions,
+): IslandFrame {
+  const { R, toLocal, toWorld, ctx } = prepare(island, params, std, opts);
+  const angle = params.stallAngleDeg;
+  const dims = stallDims('standard', angle, std);
+  const aisle = mainAisleSpec(angle, std);
+  const cross = crossAisleSpec(angle, std);
   const plan = planStrips(ctx);
 
   const aisleStrips = plan.strips.filter((s): s is AisleStrip => s.kind === 'aisle');

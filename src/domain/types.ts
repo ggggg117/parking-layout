@@ -121,6 +121,8 @@ export type WarningCode =
   | 'ACCESSIBLE_SHORTFALL'
   | 'LOCKED_STALL_ORPHAN'
   | 'ONE_WAY_UNSOLVABLE'
+  // M4 で追加：出入口から車路まで通路を通せない
+  | 'ENTRANCE_UNCONNECTED'
   | 'ZONE_AUTO_FALLBACK'
   | 'PDF_SCALE_NOT_FIT'
   // M2 で追加（入力の確認）
