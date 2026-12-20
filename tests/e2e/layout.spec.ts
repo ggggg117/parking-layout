@@ -1,11 +1,12 @@
 /**
  * M4 の E2E：探索（Worker）・案の比較・集計・地図の区画の番号・一方通行の向き（M4-Q1）・
- * 案が 0 件のときの除外の内訳（P6）。
+ * 案が 0 件のときの除外の内訳（P6）・細片の主車路を描かない（M5-Q1-2）。
  * 敷地は数値で作図した 30m（東西）× 50m（南北）の長方形（1,500㎡）で、南の辺が道路、
  * 出入口は南の辺の中央。固定ケース rect_30x50（tests/fixtures/README.md の M4 の節）と同じ条件で、
  * 手計算の最良は 53 台。
  */
 
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import {
   SEARCH_TIMEOUT,
@@ -20,6 +21,34 @@ import {
 } from './helpers';
 
 const cards = (page: Page) => page.getByTestId('plan-card');
+
+interface Pt {
+  x: number;
+  y: number;
+}
+
+/** DXF の LWPOLYLINE（レイヤーと頂点） */
+function dxfPolylines(text: string): Array<{ layer: string; pts: Pt[] }> {
+  const lines = text.split(/\r?\n/);
+  const out: Array<{ layer: string; pts: Pt[] }> = [];
+  let cur: { layer: string; pts: Pt[] } | null = null;
+  for (let i = 0; i + 1 < lines.length; i += 2) {
+    const code = (lines[i] ?? '').trim();
+    const value = (lines[i + 1] ?? '').trim();
+    if (code === '0') {
+      cur = value === 'LWPOLYLINE' ? { layer: '', pts: [] } : null;
+      if (cur) out.push(cur);
+    } else if (cur && code === '8') {
+      cur.layer = value;
+    } else if (cur && code === '10') {
+      cur.pts.push({ x: Number(value), y: Number.NaN });
+    } else if (cur && code === '20') {
+      const last = cur.pts[cur.pts.length - 1];
+      if (last) last.y = Number(value);
+    }
+  }
+  return out;
+}
 const total = (page: Page) => page.getByTestId('layout-total');
 
 async function cardTotal(page: Page, i: number): Promise<number> {
@@ -195,6 +224,47 @@ test('中央にコンビニを置いても、60° だけで探索すると一方
   await expect(
     page.getByTestId('layout-warnings').locator('[data-code="ONE_WAY_UNSOLVABLE"]'),
   ).toHaveCount(0);
+
+  // 建物の左右の帯の矢印は、帯に沿った向き（南北）だけ。成立の判定から外した細片の主車路
+  // （帯の中ほどで横断車路から 0.5m 突き出る部分）に、東西向きの矢印を描かない（DECISIONS M5-Q1-2）
+  const [dl] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByTestId('export-dxf').click(),
+  ]);
+  const polys = dxfPolylines(readFileSync(await dl.path(), 'utf8'));
+  const building = polys.find((q) => q.layer === 'BUILDING');
+  if (!building) throw new Error('BUILDING');
+  const bx0 = Math.min(...building.pts.map((q) => q.x));
+  const bx1 = Math.max(...building.pts.map((q) => q.x));
+  const by0 = Math.min(...building.pts.map((q) => q.y));
+  const by1 = Math.max(...building.pts.map((q) => q.y));
+  // 帯の南北の範囲は、建物より南の車路の北端から、建物より北の車路の南端まで
+  const aisles = polys
+    .filter((q) => q.layer === 'AISLE')
+    .map((q) => ({
+      y0: Math.min(...q.pts.map((r) => r.y)),
+      y1: Math.max(...q.pts.map((r) => r.y)),
+    }));
+  const bandY0 = Math.max(...aisles.filter((r) => r.y1 <= by0).map((r) => r.y1));
+  const bandY1 = Math.min(...aisles.filter((r) => r.y0 >= by1).map((r) => r.y0));
+  expect(bandY0).toBeLessThan(by0);
+  expect(bandY1).toBeGreaterThan(by1);
+  const beside = polys
+    .filter((q) => q.layer === 'ARROW')
+    .map((q) => {
+      const [tip, b1, b2] = q.pts as [Pt, Pt, Pt];
+      const back = { x: (b1.x + b2.x) / 2, y: (b1.y + b2.y) / 2 };
+      const len = Math.hypot(tip.x - back.x, tip.y - back.y);
+      return {
+        c: { x: (tip.x + back.x) / 2, y: (tip.y + back.y) / 2 },
+        u: { x: (tip.x - back.x) / len, y: (tip.y - back.y) / len },
+      };
+    })
+    .filter((a) => a.c.y > bandY0 && a.c.y < bandY1 && (a.c.x < bx0 || a.c.x > bx1));
+  // 西の帯・東の帯の両方に矢印がある
+  expect(beside.filter((a) => a.c.x < bx0).length).toBeGreaterThan(0);
+  expect(beside.filter((a) => a.c.x > bx1).length).toBeGreaterThan(0);
+  for (const a of beside) expect(Math.abs(a.u.y)).toBeGreaterThan(0.99);
 
   expect(errors).toEqual([]);
 });

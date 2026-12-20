@@ -2,7 +2,7 @@
  * DXF の出力（仕様 9）。純粋関数。単位は m、座標は平面直角座標のまま（x ＝ 東、y ＝ 北）。
  *
  * レイヤーと色（AutoCAD の色番号）：SITE 7（白）、BUILDING 2（黄）、STALL 4（シアン）、STALL_ACC 5（青）、
- * AISLE 8（灰）、ARROW 3（緑）、DIM 1（赤）、TEXT 7（白）。軽自動車の区画は STALL に置く（仕様にレイヤーがないため）。
+ * STALL_KEI 3（緑。軽自動車の区画。DECISIONS M5-Q1-1）、AISLE 8（灰）、ARROW 3（緑）、DIM 1（赤）、TEXT 7（白）。
  * dxf-writer は寸法（DIMENSION）とコメントに対応しないので、寸法は線と文字で描き、
  * 系番号と軸の向きのコメント（999）は、書き出した文字列の先頭に足す（設計書 5.11、DECISIONS Q13）。
  * 形式は dxf-writer の AutoCAD 2007（AC1021）。文字コードは UTF-8。
@@ -19,6 +19,7 @@ export const DXF_LAYERS = {
   BUILDING: 2,
   STALL: 4,
   STALL_ACC: 5,
+  STALL_KEI: 3,
   AISLE: 8,
   ARROW: 3,
   DIM: 1,
@@ -134,9 +135,11 @@ export function buildDxf(d: DrawingData, meta: DxfMeta): string {
 
   // 区画
   on('STALL');
-  for (const s of d.stalls) if (s.kind !== 'accessible') poly(s.ring);
+  for (const s of d.stalls) if (s.kind === 'standard') poly(s.ring);
   on('STALL_ACC');
   for (const s of d.stalls) if (s.kind === 'accessible') poly(s.ring);
+  on('STALL_KEI');
+  for (const s of d.stalls) if (s.kind === 'kei') poly(s.ring);
 
   // 寸法（敷地の辺の長さ）：補助線・寸法線・端の斜線・数値
   on('DIM');

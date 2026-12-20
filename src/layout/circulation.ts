@@ -96,6 +96,46 @@ export function aisleFrontage(g: Graph, aisleId: string): number {
   return len(mine) - len(intersectIntervals(mine, mergeIntervals(bands)));
 }
 
+/** 車路のうち、ほかの車路や出入口と交わるノードの範囲（junctionSpan の結果） */
+export interface JunctionSpan {
+  /** 交わるノードの最小の s と最大の s */
+  span: Interval;
+  /** 両端の交わるノードで交わる車路の最大の幅の半分（出入口だけのノードは 0） */
+  halfWidth: [number, number];
+}
+
+/**
+ * 車路のうち、ほかの車路（コネクタを含む）や出入口と交わるノードの範囲 [最小の s, 最大の s] と、
+ * 両端で交わる車路の幅の半分。交わるノードがなければ null。細片の主車路を出力するときに、
+ * 交わる点のあいだ（両端は交わる車路の帯の外の縁まで）だけを残すために使う（DECISIONS M5-Q1-2）
+ */
+export function junctionSpan(g: Graph, aisleId: string): JunctionSpan | null {
+  const joints: Array<{ s: number; w: number }> = [];
+  g.edges.forEach((e) => {
+    if (e.aisleId !== aisleId) return;
+    for (const [n, s] of [
+      [e.a, e.s0],
+      [e.b, e.s1],
+    ] as const) {
+      let w = 0;
+      let joined = g.nodes[n]?.entrance === true;
+      for (const ej of g.adj[n] ?? []) {
+        const f = g.edges[ej];
+        if (!f || f.aisleId === aisleId) continue;
+        joined = true;
+        w = Math.max(w, f.widthM);
+      }
+      if (joined) joints.push({ s, w });
+    }
+  });
+  if (joints.length === 0) return null;
+  const lo = Math.min(...joints.map((j) => j.s));
+  const hi = Math.max(...joints.map((j) => j.s));
+  const half = (at: number): number =>
+    Math.max(0, ...joints.filter((j) => Math.abs(j.s - at) <= EPS_M).map((j) => j.w / 2));
+  return { span: [lo, hi], halfWidth: [half(lo), half(hi)] };
+}
+
 export interface DeadEnd {
   /** 行き止まりの端のノード */
   leaf: number;
