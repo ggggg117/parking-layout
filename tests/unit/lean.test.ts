@@ -1,6 +1,7 @@
 /**
  * 角度付きの区画の向き（M4 の確認）：区画の傾きが、面している主車路の進行方向と合っていること。
  * あわせて、一方通行のループで横断車路の向きが主車路の流れとつながっていることを確かめる。
+ * 最後に、横断車路の幅（一方通行は主車路と同じ幅）で、コンビニのわきの 5m に入るかを確かめる。
  *
  * 判定の方法（実装とは別に、世界座標の形だけから求める）：
  *   - 面している主車路（stall.aisleId）の中心線の向き u と進行方向 direction から、
@@ -149,6 +150,64 @@ describe('角度付きの区画は、面している主車路の進行方向へ�
     for (const c of result.aisles.filter((x) => x.kind === 'cross')) {
       expect(c.oneWay).toBe(false);
       expect(c.widthM).toBe(6);
+    }
+  });
+});
+
+describe('横断車路の幅（M3 の確認）：コンビニのわきの 5m', () => {
+  // 30m × 50m の敷地の中央にコンビニ（18 × 13m、歩行帯 正面 2m・ほか 1m、正面を南へ）を置くと、
+  // 建物＋歩行帯は x 5〜25、y 16.5〜32.5 で、わきの帯の幅は 5m
+  const input: LayoutInput = {
+    ...rect.input,
+    building: {
+      center: { x: 1015, y: 2025 },
+      widthM: 18,
+      depthM: 13,
+      rotationDeg: 180,
+      entranceSide: 'front',
+      walkwayM: { front: 2, back: 1, left: 1, right: 1 },
+    },
+  };
+  /** わきの帯（x 0〜5 と x 25〜30）の中で、建物＋歩行帯（y 16.5〜32.5）の横を通る横断車路 */
+  const besideBuilding = (r: LayoutResult): Aisle[] =>
+    r.aisles.filter((a) => {
+      if (a.kind !== 'cross') return false;
+      const xs = a.centerline.map((p) => p.x - 1000);
+      const ys = a.centerline.map((p) => p.y - 2000);
+      const inStrip = xs.every((x) => x <= 5 + 1e-6) || xs.every((x) => x >= 25 - 1e-6);
+      return inStrip && Math.min(...ys) < 32.5 && Math.max(...ys) > 16.5;
+    });
+
+  it.each([
+    [60, 4.5],
+    [45, 3.5],
+  ] as const)('%i°：一方通行の横断車路（%f m）が帯に入る', (angle, width) => {
+    const { result } = placeCandidate(
+      input,
+      { axisDeg: 0, offsetM: 0, stallAngleDeg: angle, crossAisleMode: 'both' },
+      STANDARDS,
+    );
+    const cs = besideBuilding(result);
+    expect(cs.length).toBeGreaterThanOrEqual(2);
+    for (const c of cs) {
+      expect(c.widthM).toBe(width);
+      expect(c.oneWay).toBe(true);
+      // 横断車路の帯 [x − w/2, x + w/2] が、わきの帯 [0, 5] または [25, 30] に収まる
+      const x = (c.centerline[0] as Vec2).x - 1000;
+      const strip = x < 15 ? [0, 5] : [25, 30];
+      expect(x - width / 2).toBeGreaterThanOrEqual((strip[0] as number) - 1e-6);
+      expect(x + width / 2).toBeLessThanOrEqual((strip[1] as number) + 1e-6);
+    }
+  });
+
+  it('90°：両面通行の横断車路（6m）は帯に入らない', () => {
+    for (const crossAisleMode of ['oneEnd', 'both'] as const) {
+      const { result } = placeCandidate(
+        input,
+        { axisDeg: 0, offsetM: 0, stallAngleDeg: 90, crossAisleMode },
+        STANDARDS,
+      );
+      expect(besideBuilding(result)).toEqual([]);
     }
   });
 });
