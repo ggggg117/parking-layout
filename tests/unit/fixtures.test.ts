@@ -31,8 +31,8 @@ function rotateInput(input: LayoutInput, c: Vec2, deg: number): LayoutInput {
 }
 
 describe('固定ケースがそろっている', () => {
-  it('rect_30x50 と rect_40x60_cvs がある', () => {
-    expect(RECT).toEqual(['rect_30x50', 'rect_40x60_cvs']);
+  it('rect_30x50 と rect_40x60_cvs（A：建物を道路側）、rect_40x60_cvs_b（B：建物を奥）がある', () => {
+    expect(RECT).toEqual(['rect_30x50', 'rect_40x60_cvs', 'rect_40x60_cvs_b']);
   });
 });
 

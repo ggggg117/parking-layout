@@ -1,0 +1,28 @@
+{
+  "epsgZone": 9,
+  "origin": [1000, 2000],
+  "setbackM": 0,
+  "building": null,
+  "exclusions": [],
+  "cases": [],
+  "name": "l_shape",
+  "summary": "L 字形（東西 60m × 南北 60m から北東の 35×35m を除いた形、2,375㎡）、建物なし。南の辺（道路）の中央に出入口 1 か所",
+  "outer": [
+    [0, 0],
+    [60, 0],
+    [60, 25],
+    [25, 25],
+    [25, 60],
+    [0, 60]
+  ],
+  "roadEdges": [0],
+  "entrances": [
+    {
+      "edgeIndex": 0,
+      "t": 0.5,
+      "widthM": 6,
+      "kind": "both"
+    }
+  ],
+  "buildableAreaM2": 2375
+}

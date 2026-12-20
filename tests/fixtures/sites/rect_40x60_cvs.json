@@ -1,6 +1,6 @@
 {
   "name": "rect_40x60_cvs",
-  "summary": "長方形 40×60m（東西 40m・南北 60m）、南の長辺が道路。コンビニ（間口 18 × 奥行き 13m）を道路側に、正面を道路に向けて配置。出入口は建物の東側に 1 か所",
+  "summary": "長方形 40×60m（東西 40m・南北 60m）、南の辺（40m）が道路。コンビニ（間口 18 × 奥行き 13m）を道路側に、正面を道路に向けて配置。出入口は建物の東側に 1 か所",
   "epsgZone": 9,
   "origin": [1000, 2000],
   "outer": [
@@ -17,41 +17,106 @@
     "depthM": 13,
     "rotationDeg": 180,
     "entranceSide": "front",
-    "walkwayM": { "front": 2, "back": 1, "left": 1, "right": 1 }
+    "walkwayM": {
+      "front": 2,
+      "back": 1,
+      "left": 1,
+      "right": 1
+    }
   },
-  "entrances": [{ "edgeIndex": 0, "t": 0.9, "widthM": 6, "kind": "both" }],
+  "entrances": [
+    {
+      "edgeIndex": 0,
+      "t": 0.9,
+      "widthM": 6,
+      "kind": "both"
+    }
+  ],
   "exclusions": [],
   "buildableAreaM2": 2080,
+  "search": {
+    "handBest": {
+      "params": {
+        "axisDeg": 0,
+        "offsetM": 0,
+        "stallAngleDeg": 90,
+        "crossAisleMode": "oneEnd"
+      },
+      "total": 69
+    }
+  },
   "cases": [
     {
       "id": "2-1",
-      "params": { "axisDeg": 0, "offsetM": 0, "stallAngleDeg": 90, "crossAisleMode": "none" },
-      "expected": { "total": 96 }
+      "params": {
+        "axisDeg": 0,
+        "offsetM": 0,
+        "stallAngleDeg": 90,
+        "crossAisleMode": "none"
+      },
+      "expected": {
+        "total": 96
+      }
     },
     {
       "id": "2-2",
-      "params": { "axisDeg": 0, "offsetM": 0, "stallAngleDeg": 90, "crossAisleMode": "oneEnd" },
-      "expected": { "total": 78 }
+      "params": {
+        "axisDeg": 0,
+        "offsetM": 0,
+        "stallAngleDeg": 90,
+        "crossAisleMode": "oneEnd"
+      },
+      "expected": {
+        "total": 78
+      }
     },
     {
       "id": "2-3",
-      "params": { "axisDeg": 0, "offsetM": 0, "stallAngleDeg": 90, "crossAisleMode": "both" },
-      "expected": { "total": 70 }
+      "params": {
+        "axisDeg": 0,
+        "offsetM": 0,
+        "stallAngleDeg": 90,
+        "crossAisleMode": "both"
+      },
+      "expected": {
+        "total": 70
+      }
     },
     {
       "id": "2-4",
-      "params": { "axisDeg": 90, "offsetM": 0, "stallAngleDeg": 90, "crossAisleMode": "none" },
-      "expected": { "total": 68 }
+      "params": {
+        "axisDeg": 90,
+        "offsetM": 0,
+        "stallAngleDeg": 90,
+        "crossAisleMode": "none"
+      },
+      "expected": {
+        "total": 68
+      }
     },
     {
       "id": "2-5",
-      "params": { "axisDeg": 90, "offsetM": 0, "stallAngleDeg": 90, "crossAisleMode": "oneEnd" },
-      "expected": { "total": 64 }
+      "params": {
+        "axisDeg": 90,
+        "offsetM": 0,
+        "stallAngleDeg": 90,
+        "crossAisleMode": "oneEnd"
+      },
+      "expected": {
+        "total": 64
+      }
     },
     {
       "id": "2-6",
-      "params": { "axisDeg": 90, "offsetM": 0, "stallAngleDeg": 90, "crossAisleMode": "both" },
-      "expected": { "total": 58 }
+      "params": {
+        "axisDeg": 90,
+        "offsetM": 0,
+        "stallAngleDeg": 90,
+        "crossAisleMode": "both"
+      },
+      "expected": {
+        "total": 58
+      }
     }
   ]
 }
