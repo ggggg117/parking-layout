@@ -6,6 +6,8 @@
  *   （DECISIONS M4：1 位 ≥ 手計算 − 1。手計算より 2 台以上多ければ、手で確かめて期待値を更新する）
  * - rect_30x50_cvs_center：建物のわきの帯が 5m でも、角度付きの案が除外されずに残る
  *   （一方通行の向きを網全体から決める。DECISIONS M4-Q1）
+ * - 向きに関係なく出入口からつながらない主車路は、その車路と区画を除いて案を残す。一方通行が原因で
+ *   回れないもの（橋・行き止まり）は除外し、原因の内訳を数える（DECISIONS P6）
  * - l_shape：全区画に到達でき、重なりがゼロ
  * - trapezoid：最良の角度が最長辺と平行（±2°）
  * - flag_lot：竿の部分に区画を置かず、コネクタだけが通る
@@ -16,7 +18,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { STANDARDS } from '../../src/config/standards';
-import type { LayoutResult, Ring } from '../../src/domain/types';
+import type { CandidateParams, LayoutResult, Ring } from '../../src/domain/types';
 import { convexRingsOverlap } from '../../src/geo/polygon';
 import { EPS_M, axisAngleDiffDeg, type Vec2 } from '../../src/geo/vec';
 import { createEvalContext, evaluateCandidate } from '../../src/layout/evaluate';
@@ -138,6 +140,70 @@ describe('rect_30x50_cvs_center：建物のわきの帯が 5m でも角度付き
       expect((res.plans[0] as LayoutResult).metrics.total).toBeGreaterThanOrEqual(
         (hand?.total ?? 0) - 1,
       );
+      expectValid(fx, res.plans);
+    },
+    TIMEOUT,
+  );
+});
+
+describe('向きに関係なくつながらない主車路は、その車路と区画を除いて案を残す（DECISIONS P6・案 C）', () => {
+  const params = (axisDeg: number, stallAngleDeg: 60 | 45): CandidateParams => ({
+    axisDeg,
+    offsetM: 0,
+    stallAngleDeg,
+    crossAisleMode: 'both',
+  });
+
+  it.each([
+    ['rect_30x50', 40, 60, 20],
+    ['rect_30x50_cvs_center', 90, 60, 9],
+    ['rect_30x50_cvs_center', 90, 45, 7],
+  ] as const)(
+    '%s・軸 %i°・%i°：除外されず、つながらない主車路を除いた %i 台の案になる',
+    (name, axisDeg, angle, total) => {
+      const fx = loadFixture(name);
+      const ev = evaluateCandidate(createEvalContext(fx.input, STANDARDS), params(axisDeg, angle));
+      expect(ev.excluded).toBeNull();
+      expect(ev.cause).toBeNull();
+      expect(ev.result.metrics.total).toBe(total);
+      const w = ev.result.warnings.find((x) => x.code === 'UNREACHABLE_REMOVED');
+      expect(w?.message).toMatch(/出入口からつながらない主車路 \d+ 本を除きました/);
+      // 残った区画はすべて出入口から到達できる（10.2 の性質。車路のグラフを別にたどる）
+      expectValid(fx, [ev.result]);
+    },
+  );
+
+  it.each([
+    ['rect_40x60_cvs', 0, 60, 'oneWayBridge'],
+    ['rect_40x60_cvs', 0, 45, 'oneWayBridge'],
+    ['rect_30x50_cvs_center', 40, 60, 'oneWayDeadEnd'],
+  ] as const)(
+    '%s・軸 %i°・%i°：一方通行が原因で回れないものは今のまま除外する（原因：%s）',
+    (name, axisDeg, angle, cause) => {
+      const fx = loadFixture(name);
+      const ev = evaluateCandidate(createEvalContext(fx.input, STANDARDS), params(axisDeg, angle));
+      expect(ev.excluded).toBe('ONE_WAY_UNSOLVABLE');
+      expect(ev.cause).toBe(cause);
+      expect(ev.result.warnings.map((w) => w.code)).toContain('ONE_WAY_UNSOLVABLE');
+    },
+  );
+
+  it(
+    '探索の除外の内訳（excludedBy）の合計は、除外した候補の数に等しい（A・60° だけ）',
+    async () => {
+      const fx = loadFixture('rect_40x60_cvs');
+      const { ctx, evaluator } = localEvaluator(fx.input, STANDARDS);
+      const res = await runSearch(fx.input.site, fx.input.building, STANDARDS, evaluator, {
+        stallAngles: [60],
+        concurrency: 1,
+        buildableAreaM2: ctx.buildable.areaM2,
+      });
+      const sum = Object.values(res.excludedBy).reduce((a, b) => a + b, 0);
+      expect(res.excludedCount).toBeGreaterThan(0);
+      expect(sum).toBe(res.excludedCount);
+      expect(res.excludedBy.oneWayBridge).toBeGreaterThan(0);
+      expect(res.excludedBy.oneWayDeadEnd).toBeGreaterThan(0);
+      expect(res.plans.length).toBe(3);
       expectValid(fx, res.plans);
     },
     TIMEOUT,

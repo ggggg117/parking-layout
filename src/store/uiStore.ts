@@ -11,6 +11,8 @@ export type DrawMode = 'idle' | 'drawing' | 'editing';
 export type DrawTarget = 'site' | 'exclusion';
 /** 地図のクリックで置くもの */
 export type Placing = 'none' | 'entrance';
+/** 地図で選択しているもの（建物：回転のハンドルを出す。区画：手動編集） */
+export type MapSelection = { kind: 'building' } | { kind: 'stalls'; ids: string[] } | null;
 
 export interface UiState {
   basemap: Basemap;
@@ -23,6 +25,8 @@ export interface UiState {
   showLayout: boolean;
   /** 選択中の除外エリア */
   selectedExclusionId: string | null;
+  /** 地図で選択しているもの */
+  selection: MapSelection;
   /** 作図中の頂点（経緯度）。カーソルに追従する最後の頂点を含む */
   draft: LngLat[];
   /** 系番号の自動判定の状態 */
@@ -31,6 +35,10 @@ export interface UiState {
   notice: string | null;
   /** 地図の中心（数値で作図するときの開始点の既定値） */
   mapCenter: LngLat;
+  /** 区画をタップするたびに選択に足す／外す（スマートフォンでの複数選択） */
+  multiSelect: boolean;
+  /** 地図を敷地へ寄せる要求（プロジェクトを開いたとき。増えるたびに寄せる） */
+  fitSeq: number;
   setBasemap: (b: Basemap) => void;
   setDrawMode: (m: DrawMode) => void;
   setDrawTarget: (t: DrawTarget) => void;
@@ -38,10 +46,13 @@ export interface UiState {
   setShowBuildable: (v: boolean) => void;
   setShowLayout: (v: boolean) => void;
   setSelectedExclusionId: (id: string | null) => void;
+  setSelection: (s: MapSelection) => void;
   setDraft: (d: LngLat[]) => void;
   setZoneDetection: (z: UiState['zoneDetection']) => void;
   setNotice: (msg: string | null) => void;
   setMapCenter: (c: LngLat) => void;
+  setMultiSelect: (v: boolean) => void;
+  requestFit: () => void;
 }
 
 export const useUiStore = create<UiState>()((set) => ({
@@ -52,10 +63,13 @@ export const useUiStore = create<UiState>()((set) => ({
   showBuildable: true,
   showLayout: true,
   selectedExclusionId: null,
+  selection: null,
   draft: [],
   zoneDetection: { status: 'idle', result: null },
   notice: null,
   mapCenter: [139.7671, 35.6812],
+  multiSelect: false,
+  fitSeq: 0,
   setBasemap: (basemap) => set({ basemap }),
   setDrawMode: (drawMode) => set({ drawMode }),
   setDrawTarget: (drawTarget) => set({ drawTarget }),
@@ -63,8 +77,11 @@ export const useUiStore = create<UiState>()((set) => ({
   setShowBuildable: (showBuildable) => set({ showBuildable }),
   setShowLayout: (showLayout) => set({ showLayout }),
   setSelectedExclusionId: (selectedExclusionId) => set({ selectedExclusionId }),
+  setSelection: (selection) => set({ selection }),
   setDraft: (draft) => set({ draft }),
   setZoneDetection: (zoneDetection) => set({ zoneDetection }),
   setNotice: (notice) => set({ notice }),
   setMapCenter: (mapCenter) => set({ mapCenter }),
+  setMultiSelect: (multiSelect) => set({ multiSelect }),
+  requestFit: () => set((s) => ({ fitSeq: s.fitSeq + 1 })),
 }));

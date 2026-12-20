@@ -5,32 +5,32 @@
  * 地図の表示と集計がその案に切り替わる。計算中は前の案を薄く表示し続ける（仕様 8）。
  */
 
-import type { CrossAisleMode, LayoutResult, StallAngle, Warning } from '../domain/types';
-import { mainAisleSpec, stallDims } from '../layout/stallGeometry';
+import type { LayoutResult, StallAngle } from '../domain/types';
+import { EXCLUSION_CAUSES, EXCLUSION_CAUSE_LABEL } from '../layout/exclusion';
 import { useProjectStore } from '../store/projectStore';
-import { selectedPlan, useResultStore } from '../store/resultStore';
+import { useResultStore, type SearchStats } from '../store/resultStore';
 import { useUiStore } from '../store/uiStore';
 import { useStandards } from './derived';
-import { formatArea, formatLength } from './format';
+import { useEffectivePlan, useEffectivePlans } from './effectivePlans';
+import { formatArea } from './format';
+import { CROSS_LABEL, SEVERITY_LABEL, summaryRows, type SummaryKey } from '../export/summary';
 import { cancelSearch, runSearchNow } from './useAutoSearch';
 
-const SEVERITY_LABEL: Record<Warning['severity'], string> = {
-  info: '情報',
-  warn: '注意',
-  error: 'エラー',
-};
-
-const CROSS_LABEL: Record<CrossAisleMode, string> = {
-  none: 'なし',
-  oneEnd: '片側の端',
-  both: '両端',
+/** 集計表の行の data-testid（E2E） */
+const SUMMARY_TEST_IDS: Partial<Record<SummaryKey, string>> = {
+  breakdown: 'layout-breakdown',
+  parkingArea: 'layout-parking-area',
+  m2PerStall: 'layout-m2-per-stall',
+  coverage: 'layout-coverage',
+  aisles: 'layout-aisles',
+  deadEnds: 'layout-dead-ends',
+  walk: 'layout-walk',
 };
 
 const PHASE_LABEL = { coarse: '粗い探索', refine: '細かい探索', full: '動線の検証と評価' } as const;
 
 const ANGLES: readonly StallAngle[] = [90, 60, 45];
 
-const pct = new Intl.NumberFormat('ja-JP', { style: 'percent', maximumFractionDigits: 1 });
 const int = new Intl.NumberFormat('ja-JP');
 const sec = new Intl.NumberFormat('ja-JP', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
@@ -70,7 +70,83 @@ function PlanCard({
         {plan.stallAngleDeg}°・軸 {plan.axisDeg.toFixed(1)}°・横断車路{' '}
         {CROSS_LABEL[plan.crossAisleMode]}
       </span>
+      {plan.edited && (
+        <span className="plan-line plan-edited" data-testid="plan-edited">
+          手動編集あり
+        </span>
+      )}
     </button>
+  );
+}
+
+/** 手動編集の状態と、再計算したときの扱い（DECISIONS Q2） */
+function EditNotice({
+  locked,
+  deleted,
+  basis,
+  searchedLocked,
+}: {
+  locked: number;
+  deleted: number;
+  basis: { axisDeg: number; stallAngleDeg: StallAngle } | null;
+  searchedLocked: boolean;
+}) {
+  if (locked === 0 && deleted === 0) return null;
+  const parts = [
+    ...(locked > 0 ? [`ロック ${locked} 台`] : []),
+    ...(deleted > 0 ? [`削除 ${deleted} 台`] : []),
+  ];
+  return (
+    <div className="small edit-notice" data-testid="edit-notice">
+      <p>
+        手動編集：{parts.join('・')}。手動編集では再計算しません。「再計算」を押すと、
+        {deleted > 0 && '削除した区画の跡には区画を置かず、'}
+        {locked > 0 && 'ロックした区画を残して'}探し直します。
+      </p>
+      {locked > 0 && basis && (
+        <p className="muted">
+          ロックした区画があるあいだは、軸 {basis.axisDeg.toFixed(1)}°・駐車角度{' '}
+          {basis.stallAngleDeg}° に固定して探します（開始位置と横断車路を変えた案を並べます）。
+          {searchedLocked ? '' : '表示中の案は、固定する前の探索の結果です。'}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** 案が 0 件のときの説明と、除外の原因の内訳（DECISIONS P6） */
+function NoPlans({ stats }: { stats: SearchStats }) {
+  const causes = EXCLUSION_CAUSES.filter((c) => stats.excludedBy[c] > 0);
+  const oneWay = causes.some((c) => c !== 'accessible');
+  const onlyAngled = stats.stallAngles.length > 0 && !stats.stallAngles.includes(90);
+  return (
+    <div className="warn small no-plans" data-testid="no-plans">
+      <p>
+        条件を満たす案が見つかりませんでした（{stats.stallAngles.join('°・')}°）。
+        {stats.fullCount === 0
+          ? '区画を置ける候補がありません。配置可能領域の広さを確認してください。'
+          : stats.excludedCount > 0
+            ? `動線を検証した候補 ${int.format(stats.fullCount)} 件のうち ${int.format(stats.excludedCount)} 件を除外しました。`
+            : ''}
+      </p>
+      {causes.length > 0 && (
+        <>
+          <p className="no-plans-head">除外の原因の内訳</p>
+          <ul className="no-plans-causes" data-testid="no-plans-causes">
+            {causes.map((c) => (
+              <li key={c} data-cause={c}>
+                {EXCLUSION_CAUSE_LABEL[c]}：{int.format(stats.excludedBy[c])} 件
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <p>
+        {oneWay && onlyAngled
+          ? '角度付き（一方通行）の案は、すべての主車路を入口から出口へ回れる網にできないと除外します。90° も探索に含めるか、出入口の位置・種類（入口・出口）を見直してください。'
+          : '出入口の位置・種類と、配置可能領域を確認してください。'}
+      </p>
+    </div>
   );
 }
 
@@ -80,8 +156,9 @@ export function PlansPanel() {
   const setStallAngles = useProjectStore((s) => s.setStallAngles);
   const status = useResultStore((s) => s.status);
   const progress = useResultStore((s) => s.progress);
-  const plans = useResultStore((s) => s.plans);
+  const plans = useEffectivePlans();
   const selectedId = useResultStore((s) => s.selectedId);
+  const edits = useProjectStore((s) => s.project.edits);
   const stale = useResultStore((s) => s.stale);
   const stats = useResultStore((s) => s.stats);
   const error = useResultStore((s) => s.error);
@@ -178,21 +255,19 @@ export function PlansPanel() {
           ))}
         </div>
       ) : (
-        status === 'done' && (
-          <p className="warn small" data-testid="no-plans">
-            条件を満たす案が見つかりませんでした。
-            {stats && stats.excludedCount > 0
-              ? `（一方通行が成り立たない、または車いす使用者用区画が足りない候補 ${stats.excludedCount} 件を除外）`
-              : ''}
-            出入口の位置・種類と、配置可能領域を確認してください。
-          </p>
-        )
+        status === 'done' && stats && <NoPlans stats={stats} />
       )}
-      {plans.length > 0 && plans.length < 3 && status === 'done' && (
+      {plans.length > 0 && plans.length < 3 && status === 'done' && !stats?.lockedAxis && (
         <p className="muted small">
           軸の角度が互いに 10° 以上違う案は {plans.length} 案だけでした。
         </p>
       )}
+      <EditNotice
+        locked={edits.lockedStalls.length}
+        deleted={edits.deletedFootprints.length}
+        basis={edits.lockBasis}
+        searchedLocked={stats?.lockedAxis ?? false}
+      />
       <label className="row gap-small small">
         <input
           type="checkbox"
@@ -207,7 +282,7 @@ export function PlansPanel() {
 
 export function SummaryPanel() {
   const std = useStandards();
-  const plan = useResultStore(selectedPlan);
+  const plan = useEffectivePlan();
   const site = useProjectStore((s) => s.project.site);
   const building = useProjectStore((s) => s.project.building);
 
@@ -220,83 +295,30 @@ export function SummaryPanel() {
     );
   }
 
-  const m = plan.metrics;
-  const angled = plan.stallAngleDeg !== 90;
-  const dims = stallDims('standard', plan.stallAngleDeg, std);
-  const aisle = mainAisleSpec(plan.stallAngleDeg, std);
-  const mains = plan.aisles.filter((a) => a.kind === 'main').length;
-  const crosses = plan.aisles.filter((a) => a.kind === 'cross').length;
-
+  const rows = summaryRows(plan, std, building !== null);
   return (
     <section className="panel-section" aria-labelledby="summary-heading">
       <h2 id="summary-heading">4. 集計</h2>
       <div className="block" data-testid="metrics-panel">
         <table className="grid metrics" data-testid="metrics-table">
           <tbody>
-            <tr>
-              <th>総台数</th>
-              <td>
-                <strong data-testid="layout-total">{int.format(m.total)}</strong> 台
-              </td>
-            </tr>
-            <tr>
-              <th>内訳</th>
-              <td data-testid="layout-breakdown">
-                標準 {m.standard}・軽 {m.kei}・車いす使用者用 {m.accessible}
-              </td>
-            </tr>
-            <tr>
-              <th>敷地の面積</th>
-              <td>{formatArea(m.siteAreaM2)}</td>
-            </tr>
-            <tr>
-              <th>建物の面積</th>
-              <td>{formatArea(m.buildingAreaM2)}</td>
-            </tr>
-            <tr>
-              <th>駐車場の面積（区画＋車路）</th>
-              <td data-testid="layout-parking-area">{formatArea(m.parkingAreaM2)}</td>
-            </tr>
-            <tr>
-              <th>1 台あたりの面積</th>
-              <td data-testid="layout-m2-per-stall">
-                {m.total > 0 ? formatArea(m.m2PerStall) : '—'}
-              </td>
-            </tr>
-            <tr>
-              <th>駐車場の占有率（駐車場 ÷ 敷地）</th>
-              <td data-testid="layout-coverage">{pct.format(m.coverageRatio)}</td>
-            </tr>
-            <tr>
-              <th>車路</th>
-              <td data-testid="layout-aisles">
-                主車路 {mains} 本（幅 {formatLength(aisle.widthM)}・
-                {aisle.oneWay ? '一方通行' : '両面通行'}）・横断車路 {crosses} 本・出入口からの通路{' '}
-                {plan.connectors.length} 本
-              </td>
-            </tr>
-            <tr>
-              <th>区画の寸法</th>
-              <td className="small">
-                奥行き {formatLength(dims.D)}・ピッチ {formatLength(dims.P)}
-                {angled ? `・列の端の張り出し ${formatLength(dims.shear)}` : ''}
-              </td>
-            </tr>
-            <tr>
-              <th>行き止まり</th>
-              <td data-testid="layout-dead-ends">
-                {m.deadEndCount} か所
-                {plan.turnarounds.length > 0
-                  ? `（転回スペース ${plan.turnarounds.length} か所）`
-                  : ''}
-              </td>
-            </tr>
-            <tr>
-              <th>建物の入口までの歩行距離（最大）</th>
-              <td data-testid="layout-walk">
-                {building && m.total > 0 ? formatLength(m.maxWalkToEntranceM) : '—'}
-              </td>
-            </tr>
+            {rows.map((r) => (
+              <tr key={r.key}>
+                <th>{r.label}</th>
+                {r.key === 'total' ? (
+                  <td>
+                    <strong data-testid="layout-total">{r.value}</strong> 台
+                  </td>
+                ) : (
+                  <td
+                    data-testid={SUMMARY_TEST_IDS[r.key]}
+                    className={r.key === 'stallDims' ? 'small' : undefined}
+                  >
+                    {r.value}
+                  </td>
+                )}
+              </tr>
+            ))}
           </tbody>
         </table>
         {plan.warnings.length > 0 && (

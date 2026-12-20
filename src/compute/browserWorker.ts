@@ -13,7 +13,7 @@ export function connectBrowserWorker(): WorkerHandle {
   });
   const api = Comlink.wrap<SearchWorkerApi>(worker);
   return {
-    init: (id, input, std) => api.init(id, input, std),
+    init: (id, input, std, weights) => api.init(id, input, std, weights),
     fast: (id, batch) => api.fast(id, batch),
     full: (id, batch) => api.full(id, batch),
     terminate: () => {

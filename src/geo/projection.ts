@@ -116,6 +116,17 @@ export function toLngLat(v: Vec2, zone: PlaneZone): LngLat {
   return [lng as number, lat as number];
 }
 
+/**
+ * 子午線収差：点 v での真北の向きの、座標北（+y）からの角度 [deg]。東回り（時計回り）を正とする。
+ * 系の原点の経線より東では負（真北は座標北より西）、西では正。大きさはおよそ Δλ·sin φ
+ * （PDF の方位記号に使う。DECISIONS Q13-4）
+ */
+export function meridianConvergenceDeg(v: Vec2, zone: PlaneZone): number {
+  const [lng, lat] = toLngLat(v, zone);
+  const n = toPlane([lng, lat + 1e-4], zone);
+  return (Math.atan2(n.x - v.x, n.y - v.y) * 180) / Math.PI;
+}
+
 export function ringToPlane(ring: readonly LngLat[], zone: PlaneZone): Ring {
   return ring.map((p) => toPlane(p, zone));
 }

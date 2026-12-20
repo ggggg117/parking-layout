@@ -15,7 +15,7 @@ export function evaluateFastBatch(ctx: EvalContext, batch: readonly CandidatePar
 export function evaluateFullBatch(ctx: EvalContext, batch: readonly CandidateParams[]): FullEval[] {
   return batch.map((p) => {
     const ev = evaluateCandidate(ctx, p);
-    return { result: ev.result, excluded: ev.excluded };
+    return { result: ev.result, excluded: ev.excluded, cause: ev.cause };
   });
 }
 

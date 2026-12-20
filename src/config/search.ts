@@ -95,5 +95,23 @@ export const CIRCULATION: CirculationParams = {
   orientationMaxSteps: 2000,
 };
 
+/**
+ * ロックした区画があるときの探索（DECISIONS Q2：軸の角度と駐車角度をロックした区画に固定する）。
+ * 軸の角度が 1 つになるので、上位 3 案の角度の差の条件を外し、開始位置を多めに完全評価する
+ */
+export const LOCKED_SEARCH: Pick<SearchParams, 'diversityDeg' | 'fullOffsetsPerAxisMode'> = {
+  diversityDeg: 0,
+  fullOffsetsPerAxisMode: 8,
+};
+
+/**
+ * 軽自動車の列の置き方（DECISIONS Q3・P8。計算上のパラメータ）。
+ * 軽の列は、標準の列を積んだ先の余りに、島ごとに maxRows 本まで置く（余りの帯の 1 本、または
+ * 軽だけのダブル。本数を増やすと探索が遅くなる）
+ */
+export const KEI_LAYOUT = {
+  maxRows: 2,
+} as const;
+
 /** 探索する駐車角度の既定値（仕様 7.4。設定で絞り込める） */
 export const DEFAULT_STALL_ANGLES: StallAngle[] = [90, 60, 45];

@@ -132,7 +132,11 @@ export type WarningCode =
   | 'NO_ENTRANCE'
   | 'BUILDING_OUTSIDE_SITE'
   | 'BUILDABLE_EMPTY'
-  | 'FRAGMENTS_DROPPED';
+  | 'FRAGMENTS_DROPPED'
+  // M5 で追加（手動編集）：区画の寸法が種類の寸法に足りない
+  | 'STALL_TOO_SMALL'
+  // M5 で追加（手動編集）：軽自動車の区画が上限の割合を超える
+  | 'KEI_RATIO_EXCEEDED';
 
 export interface Warning {
   code: WarningCode;
@@ -178,4 +182,6 @@ export interface LayoutResult {
   scoreVector: number[];
   /** 表示用の数値 */
   score: number;
+  /** 手動編集を反映した案（layout/edits.ts の applyEdits） */
+  edited?: boolean;
 }

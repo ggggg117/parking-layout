@@ -6,6 +6,7 @@
 
 import { create } from 'zustand';
 import type { LayoutResult, StallAngle } from '../domain/types';
+import type { ExclusionCounts } from '../layout/exclusion';
 import type { SearchProgress, SearchResult } from '../layout/search';
 
 export type SearchStatus = 'idle' | 'running' | 'done' | 'cancelled' | 'error';
@@ -14,6 +15,12 @@ export interface SearchStats {
   fastCount: number;
   fullCount: number;
   excludedCount: number;
+  /** 除外した候補の原因の内訳 */
+  excludedBy: ExclusionCounts;
+  /** 探索した駐車角度 */
+  stallAngles: StallAngle[];
+  /** ロックした区画の軸の角度と駐車角度に固定して探索した（DECISIONS Q2） */
+  lockedAxis: boolean;
   prunedAngles: StallAngle[];
   elapsedMs: number;
 }
@@ -31,7 +38,7 @@ export interface ResultState {
   markStale: () => void;
   start: () => void;
   setProgress: (p: SearchProgress) => void;
-  finish: (r: SearchResult) => void;
+  finish: (r: SearchResult, stallAngles: readonly StallAngle[], lockedAxis?: boolean) => void;
   cancelled: () => void;
   fail: (message: string) => void;
   select: (id: string) => void;
@@ -50,7 +57,7 @@ export const useResultStore = create<ResultState>()((set) => ({
   markStale: () => set((s) => (s.plans.length > 0 && !s.stale ? { stale: true } : {})),
   start: () => set({ status: 'running', progress: null, error: null }),
   setProgress: (progress) => set({ progress }),
-  finish: (r) =>
+  finish: (r, stallAngles, lockedAxis = false) =>
     set((s) => ({
       status: 'done',
       progress: null,
@@ -64,6 +71,9 @@ export const useResultStore = create<ResultState>()((set) => ({
         fastCount: r.fastCount,
         fullCount: r.fullCount,
         excludedCount: r.excludedCount,
+        excludedBy: r.excludedBy,
+        stallAngles: [...stallAngles],
+        lockedAxis,
         prunedAngles: r.prunedAngles,
         elapsedMs: r.elapsedMs,
       },

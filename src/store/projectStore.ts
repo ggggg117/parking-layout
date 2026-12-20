@@ -1,5 +1,10 @@
 /**
- * プロジェクトの状態（入力・設定・手動編集）。Undo/Redo の対象（Undo/Redo 自体は M5 で実装）。
+ * プロジェクトの状態（入力・設定・手動編集）。Undo/Redo の対象（仕様 8、設計書 §5.12）。
+ *
+ * Undo/Redo は履歴スタックで行う。変更の前の project を積む（immer で変わっていない部分は同じ
+ * オブジェクトのまま共有するので、丸ごと積んでも軽い）。ドラッグのように同じ操作が続くときは、
+ * HISTORY.coalesceMs 以内の同じ種類の変更を 1 つにまとめる。系番号の自動判定の結果のように、
+ * 利用者の操作でない変更は履歴に積まない。
  *
  * 座標は平面直角座標（m）で持つ。系番号を変えたときは、すべての座標を変換し直す。
  * 敷地の頂点が変わったときは、道路の辺・出入口・「交差点」の印を付け替える（domain/siteEdit.ts）。
@@ -7,8 +12,26 @@
 
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
-import { createEmptyProject, createSite, type Project } from '../domain/project';
-import type { Building, Entrance, Exclusion, PlaneZone, Ring, StallAngle } from '../domain/types';
+import {
+  createEmptyProject,
+  createSite,
+  emptyEdits,
+  type LockBasis,
+  type Project,
+  type Settings,
+} from '../domain/project';
+import type {
+  Building,
+  Entrance,
+  Exclusion,
+  PlaneZone,
+  Ring,
+  Stall,
+  StallAngle,
+  StallKind,
+} from '../domain/types';
+import { SCORING, type ScoringWeights } from '../config/scoring';
+import { STANDARDS } from '../config/standards';
 import { reprojectBuilding } from '../domain/building';
 import { remapSiteRefs } from '../domain/siteEdit';
 import { reprojectRing } from '../geo/projection';
@@ -23,8 +46,25 @@ export const MIN_SITE_VERTICES = 3;
 /** 敷地の編集の結果。removedEntrances は付け替えられずに消えた出入口の数 */
 export type SiteEditResult = { ok: false } | { ok: true; removedEntrances: number };
 
+/** 履歴の設定（画面の操作の定数。基準値ではない） */
+export const HISTORY = {
+  /** 積む履歴の上限 */
+  limit: 200,
+  /** 同じ種類の変更をまとめる間隔 [ms]（ドラッグ中の連続した変更） */
+  coalesceMs: 800,
+} as const;
+
 export interface ProjectState {
   project: Project;
+  /** 元に戻せる／やり直せる操作があるか */
+  canUndo: boolean;
+  canRedo: boolean;
+  undo: () => void;
+  redo: () => void;
+  /** 履歴を消す（プロジェクトを読み込んだとき） */
+  clearHistory: () => void;
+  /** プロジェクトを丸ごと置き換える（JSON の読み込み）。履歴は消す */
+  loadProject: (p: Project) => void;
   /**
    * 新しい敷地にする（作図の完了・数値での作図）。頂点列は反時計回りにそろえる。
    * 道路の辺・出入口・「交差点」の印は消す。建物と除外エリアは残す（系が変われば変換する）。
@@ -64,6 +104,31 @@ export interface ProjectState {
   addExclusion: (x: Exclusion) => void;
   updateExclusion: (id: string, polygon: Ring) => boolean;
   removeExclusion: (id: string) => void;
+
+  /** 設定を変える（基準値の差分・評価の重み・PDF の縮尺など） */
+  updateSettings: (patch: Partial<Settings>) => void;
+  /**
+   * 基準値の 1 つの項目を変える（path は STANDARDS の中の位置）。既定値と同じなら差分から消す
+   */
+  setStandardOverride: (path: readonly string[], value: unknown) => void;
+  /** 基準値をすべて既定に戻す */
+  resetStandards: () => void;
+  /** 評価の重みを変える（DECISIONS P7） */
+  setScoring: (patch: Partial<ScoringWeights>) => void;
+  /** 評価の重みを既定に戻す */
+  resetScoring: () => void;
+
+  /**
+   * 区画をロックする（手動編集。DECISIONS Q2）。kind を渡すと種類も変える（種類を変えた区画は自動でロック）。
+   * basis は、まだロックがないときに記録する軸の角度と駐車角度。ロックした区画の id を、渡した順に返す
+   */
+  lockStalls: (stalls: readonly Stall[], basis: LockBasis, kind?: StallKind) => string[];
+  /** ロックを外す（ロックした区画を取り除く。案の区画に戻る） */
+  unlockStalls: (ids: readonly string[]) => void;
+  /** 区画を削除する（跡を記録し、再計算でも区画を置かない） */
+  deleteStalls: (stalls: readonly Stall[]) => void;
+  /** 手動編集をすべて取り消す（ロックをすべて外し、削除の跡を消す。DECISIONS Q2） */
+  resetEdits: () => void;
 }
 
 function withVertex(outer: Ring, i: number, v: Vec2): Ring {
@@ -74,8 +139,89 @@ function copyRing(r: Ring): Ring {
   return r.map((v) => ({ x: v.x, y: v.y }));
 }
 
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** obj の path の値（なければ undefined） */
+function valueAt(obj: unknown, path: readonly string[]): unknown {
+  let cur: unknown = obj;
+  for (const k of path) {
+    if (!isRecord(cur)) return undefined;
+    cur = cur[k];
+  }
+  return cur;
+}
+
+/** 値が同じか（数値は許容誤差 1e-9、オブジェクトは JSON で比べる） */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < 1e-9;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** obj の path に値を入れる。undefined なら消し、空になった親も消す */
+function setPath(obj: Record<string, unknown>, path: readonly string[], value: unknown): void {
+  const [head, ...rest] = path;
+  if (head === undefined) return;
+  if (rest.length === 0) {
+    if (value === undefined) Reflect.deleteProperty(obj, head);
+    else obj[head] = value;
+    return;
+  }
+  const child = obj[head];
+  const next: Record<string, unknown> = isRecord(child) ? child : {};
+  if (!isRecord(child)) {
+    if (value === undefined) return;
+    obj[head] = next;
+  }
+  setPath(next, rest, value);
+  if (Object.keys(next).length === 0) Reflect.deleteProperty(obj, head);
+}
+
+/** 変更の種類（同じ種類の連続した変更を 1 つの履歴にまとめる）。null ならまとめない */
+type HistoryKey = string | null;
+
 export const useProjectStore = create<ProjectState>()(
-  immer((set, get) => {
+  immer((rawSet, get) => {
+    let past: Project[] = [];
+    let future: Project[] = [];
+    let lastKey: HistoryKey = null;
+    let lastTime = 0;
+    const flags = (): Pick<ProjectState, 'canUndo' | 'canRedo'> => ({
+      canUndo: past.length > 0,
+      canRedo: future.length > 0,
+    });
+    /**
+     * project を変える。変わったら、変更の前の project を履歴に積む。
+     * key が直前の変更と同じで、HISTORY.coalesceMs 以内なら、新しく積まない（1 つの操作として戻す）
+     */
+    const commit = (
+      recipe: (s: ProjectState) => void,
+      opts: { key?: HistoryKey; history?: boolean } = {},
+    ): void => {
+      const before = get().project;
+      rawSet(recipe);
+      const after = get().project;
+      if (after === before) return;
+      if (opts.history === false) return;
+      const key = opts.key ?? null;
+      const now = Date.now();
+      const merge = key !== null && key === lastKey && now - lastTime < HISTORY.coalesceMs;
+      lastKey = key;
+      lastTime = now;
+      if (!merge) {
+        past.push(before);
+        if (past.length > HISTORY.limit) past = past.slice(past.length - HISTORY.limit);
+      }
+      future = [];
+      rawSet(flags());
+    };
+    const set = (recipe: (s: ProjectState) => void): void => commit(recipe);
+    /** ドラッグなど連続した変更（同じ key は 1 つの履歴にまとめる） */
+    const setKeyed =
+      (key: string) =>
+      (recipe: (s: ProjectState) => void): void =>
+        commit(recipe, { key });
     /** 敷地の頂点列を next に替え、道路の辺と出入口を付け替える */
     const replaceOuter = (next: Ring): SiteEditResult => {
       const site = get().project.site;
@@ -89,7 +235,7 @@ export const useProjectStore = create<ProjectState>()(
         get().project.entrances,
         site.intersectionVertices,
       );
-      set((s) => {
+      setKeyed('site-outer')((s) => {
         const st = s.project.site;
         if (!st) return;
         st.boundary.outer = copyRing(ring);
@@ -102,6 +248,44 @@ export const useProjectStore = create<ProjectState>()(
 
     return {
       project: createEmptyProject(),
+      canUndo: false,
+      canRedo: false,
+
+      undo: () => {
+        const prev = past.pop();
+        if (!prev) return;
+        future.push(get().project);
+        lastKey = null;
+        rawSet((s) => {
+          s.project = prev;
+        });
+        rawSet(flags());
+      },
+
+      redo: () => {
+        const next = future.pop();
+        if (!next) return;
+        past.push(get().project);
+        lastKey = null;
+        rawSet((s) => {
+          s.project = next;
+        });
+        rawSet(flags());
+      },
+
+      clearHistory: () => {
+        past = [];
+        future = [];
+        lastKey = null;
+        rawSet(flags());
+      },
+
+      loadProject: (p) => {
+        rawSet((s) => {
+          s.project = p;
+        });
+        get().clearHistory();
+      },
 
       setSiteOuter: (outer, zone, zoneSource) =>
         set((s) => {
@@ -130,24 +314,27 @@ export const useProjectStore = create<ProjectState>()(
       editSiteOuter: (outer) => replaceOuter(outer),
 
       setZone: (zone, zoneSource) =>
-        set((s) => {
-          const site = s.project.site;
-          if (site && site.epsgZone !== zone) {
-            const from = site.epsgZone;
-            site.boundary.outer = reprojectRing(site.boundary.outer, from, zone);
-            site.boundary.holes = site.boundary.holes.map((h) => reprojectRing(h, from, zone));
-            site.epsgZone = zone;
-            const p = s.project;
-            if (p.building) p.building = reprojectBuilding(p.building, from, zone);
-            for (const x of p.exclusions) x.polygon = reprojectRing(x.polygon, from, zone);
-            for (const st of p.edits.lockedStalls)
-              st.polygon = reprojectRing(st.polygon, from, zone);
-            p.edits.deletedFootprints = p.edits.deletedFootprints.map((r) =>
-              reprojectRing(r, from, zone),
-            );
-          }
-          s.project.zoneSource = zoneSource;
-        }),
+        commit(
+          (s) => {
+            const site = s.project.site;
+            if (site && site.epsgZone !== zone) {
+              const from = site.epsgZone;
+              site.boundary.outer = reprojectRing(site.boundary.outer, from, zone);
+              site.boundary.holes = site.boundary.holes.map((h) => reprojectRing(h, from, zone));
+              site.epsgZone = zone;
+              const p = s.project;
+              if (p.building) p.building = reprojectBuilding(p.building, from, zone);
+              for (const x of p.exclusions) x.polygon = reprojectRing(x.polygon, from, zone);
+              for (const st of p.edits.lockedStalls)
+                st.polygon = reprojectRing(st.polygon, from, zone);
+              p.edits.deletedFootprints = p.edits.deletedFootprints.map((r) =>
+                reprojectRing(r, from, zone),
+              );
+            }
+            s.project.zoneSource = zoneSource;
+          },
+          { history: zoneSource === 'manual' },
+        ),
 
       moveVertex: (i, v) => {
         const site = get().project.site;
@@ -250,7 +437,7 @@ export const useProjectStore = create<ProjectState>()(
         }),
 
       updateBuilding: (patch) =>
-        set((s) => {
+        setKeyed(`building:${Object.keys(patch).sort().join(',')}`)((s) => {
           const b = s.project.building;
           if (!b) return;
           Object.assign(b, patch);
@@ -264,7 +451,7 @@ export const useProjectStore = create<ProjectState>()(
         }),
 
       updateEntrance: (id, patch) =>
-        set((s) => {
+        setKeyed(`entrance:${id}:${Object.keys(patch).sort().join(',')}`)((s) => {
           const e = s.project.entrances.find((x) => x.id === id);
           if (e) Object.assign(e, patch);
         }),
@@ -281,7 +468,7 @@ export const useProjectStore = create<ProjectState>()(
 
       updateExclusion: (id, polygon) => {
         if (polygon.length < 3 || !isSimpleRing(polygon)) return false;
-        set((s) => {
+        setKeyed(`exclusion:${id}`)((s) => {
           const x = s.project.exclusions.find((e) => e.id === id);
           if (x) x.polygon = copyRing(ensureCCW(polygon));
         });
@@ -291,6 +478,92 @@ export const useProjectStore = create<ProjectState>()(
       removeExclusion: (id) =>
         set((s) => {
           s.project.exclusions = s.project.exclusions.filter((x) => x.id !== id);
+        }),
+
+      updateSettings: (patch) =>
+        set((s) => {
+          Object.assign(s.project.settings, patch);
+        }),
+
+      setStandardOverride: (path, value) =>
+        set((s) => {
+          const def = valueAt(STANDARDS, path);
+          setPath(
+            s.project.settings.standards as Record<string, unknown>,
+            path,
+            sameValue(def, value) ? undefined : structuredClone(value),
+          );
+        }),
+
+      resetStandards: () =>
+        set((s) => {
+          s.project.settings.standards = {};
+        }),
+
+      setScoring: (patch) =>
+        set((s) => {
+          Object.assign(s.project.settings.scoring, patch);
+        }),
+
+      resetScoring: () =>
+        set((s) => {
+          s.project.settings.scoring = { ...SCORING };
+        }),
+
+      lockStalls: (stalls, basis, kind) => {
+        const cur = get().project.edits.lockedStalls;
+        let next = cur.reduce((m, l) => Math.max(m, Number(l.id.replace(/^lk/, '')) || 0), 0);
+        const ids: string[] = [];
+        const added: Stall[] = [];
+        const changed = new Map<string, StallKind>();
+        for (const st of stalls) {
+          if (cur.some((l) => l.id === st.id)) {
+            ids.push(st.id);
+            if (kind) changed.set(st.id, kind);
+            continue;
+          }
+          next++;
+          const id = `lk${next}`;
+          ids.push(id);
+          added.push({
+            ...st,
+            id,
+            kind: kind ?? st.kind,
+            polygon: copyRing(st.polygon),
+            locked: true,
+          });
+        }
+        set((s) => {
+          const e = s.project.edits;
+          for (const l of e.lockedStalls) {
+            const k = changed.get(l.id);
+            if (k) l.kind = k;
+          }
+          e.lockedStalls.push(...added);
+          if (!e.lockBasis && e.lockedStalls.length > 0) e.lockBasis = { ...basis };
+        });
+        return ids;
+      },
+
+      unlockStalls: (ids) =>
+        set((s) => {
+          const e = s.project.edits;
+          e.lockedStalls = e.lockedStalls.filter((l) => !ids.includes(l.id));
+          if (e.lockedStalls.length === 0) e.lockBasis = null;
+        }),
+
+      deleteStalls: (stalls) =>
+        set((s) => {
+          const e = s.project.edits;
+          const ids = new Set(stalls.map((x) => x.id));
+          e.lockedStalls = e.lockedStalls.filter((l) => !ids.has(l.id));
+          for (const st of stalls) e.deletedFootprints.push(copyRing(st.polygon));
+          if (e.lockedStalls.length === 0) e.lockBasis = null;
+        }),
+
+      resetEdits: () =>
+        set((s) => {
+          s.project.edits = emptyEdits();
         }),
     };
   }),

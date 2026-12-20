@@ -6,6 +6,7 @@
  */
 
 import * as Comlink from 'comlink';
+import type { ScoringWeights } from '../config/scoring';
 import type { Standards } from '../config/standards';
 import type { CandidateParams } from '../domain/types';
 import { createEvalContext, type EvalContext } from '../layout/evaluate';
@@ -21,8 +22,8 @@ function contextFor(id: number): EvalContext {
 }
 
 const api = {
-  init(id: number, input: LayoutInput, std: Standards): void {
-    job = { id, ctx: createEvalContext(input, std) };
+  init(id: number, input: LayoutInput, std: Standards, weights: ScoringWeights): void {
+    job = { id, ctx: createEvalContext(input, std, weights) };
   },
   fast(id: number, batch: CandidateParams[]): number[] {
     return evaluateFastBatch(contextFor(id), batch);

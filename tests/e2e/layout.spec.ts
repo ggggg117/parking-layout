@@ -1,48 +1,26 @@
 /**
- * M4 の E2E：探索（Worker）・案の比較・集計・地図の区画の番号・一方通行の向き（M4-Q1）。
+ * M4 の E2E：探索（Worker）・案の比較・集計・地図の区画の番号・一方通行の向き（M4-Q1）・
+ * 案が 0 件のときの除外の内訳（P6）。
  * 敷地は数値で作図した 30m（東西）× 50m（南北）の長方形（1,500㎡）で、南の辺が道路、
  * 出入口は南の辺の中央。固定ケース rect_30x50（tests/fixtures/README.md の M4 の節）と同じ条件で、
  * 手計算の最良は 53 台。
  */
 
 import { expect, test, type Page } from '@playwright/test';
-import { createRectSite, edgeLabelCenters, fillNumber, stubGsi } from './helpers';
+import {
+  SEARCH_TIMEOUT,
+  addSouthEntrance,
+  createRectSite,
+  edgeLabelCenters,
+  fillNumber,
+  status,
+  stubGsi,
+  waitForSearch,
+  watchErrors,
+} from './helpers';
 
-/** 探索の待ち時間の上限（初回は Worker の起動を含む） */
-const SEARCH_TIMEOUT = 30_000;
-/** 入力を変えてから探索が始まるまで（デバウンス 300ms ＋ 余裕） */
-const DEBOUNCE_WAIT = 500;
-
-function watchErrors(page: Page): string[] {
-  const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('console', (m) => {
-    if (m.type() === 'error') errors.push(m.text());
-  });
-  return errors;
-}
-
-const status = (page: Page) => page.getByTestId('search-status');
 const cards = (page: Page) => page.getByTestId('plan-card');
 const total = (page: Page) => page.getByTestId('layout-total');
-
-/** 入力を変えたあと、新しい入力での探索が終わるのを待つ */
-async function waitForSearch(page: Page): Promise<void> {
-  await page.waitForTimeout(DEBOUNCE_WAIT);
-  await expect(status(page)).toHaveAttribute('data-status', 'done', { timeout: SEARCH_TIMEOUT });
-  await expect(page.locator('.plan-card.faded')).toHaveCount(0);
-}
-
-/** 南の辺を道路にして、その中央（始点から 15m）に出入口を置く */
-async function addSouthEntrance(page: Page): Promise<void> {
-  await page.getByLabel('辺 1 は道路に接する').check();
-  await page.getByRole('button', { name: '地図上で出入口を置く' }).click();
-  const { south } = await edgeLabelCenters(page);
-  await page.mouse.click(south.x, south.y + 6);
-  await expect(page.getByTestId('entrance-table').locator('tbody tr')).toHaveCount(1);
-  await fillNumber(page, '出入口 1 の位置（辺の始点から中心まで）', '15');
-  await expect(page.getByLabel('出入口 1 の位置（辺の始点から中心まで）')).toHaveValue('15.00');
-}
 
 async function cardTotal(page: Page, i: number): Promise<number> {
   return Number(await cards(page).nth(i).getByTestId('plan-total').textContent());
@@ -217,6 +195,118 @@ test('中央にコンビニを置いても、60° だけで探索すると一方
   await expect(
     page.getByTestId('layout-warnings').locator('[data-code="ONE_WAY_UNSOLVABLE"]'),
   ).toHaveCount(0);
+
+  expect(errors).toEqual([]);
+});
+
+test('角度を 1 つに絞って案が 0 件のときは、除外の原因の内訳を出す（DECISIONS P6）', async ({
+  page,
+}) => {
+  const errors = watchErrors(page);
+  await stubGsi(page);
+  await page.goto('/');
+  await expect(page.locator('.maplibregl-canvas')).toBeVisible();
+  await page.waitForTimeout(500);
+  // 20m × 20m の敷地：主車路が 1 本しか入らず、60° の一方通行では回れない（行き止まり）
+  await page.getByText('数値で作図する').click();
+  for (const i of [1, 2, 3]) await fillNumber(page, `数値作図 辺 ${i} の長さ`, '20');
+  await page.getByRole('button', { name: '閉じて敷地にする' }).click();
+  await expect(page.getByTestId('site-area')).toHaveText('400.00 ㎡');
+  await page.waitForTimeout(800);
+  await page.getByLabel('辺 1 は道路に接する').check();
+  await page.getByRole('button', { name: '地図上で出入口を置く' }).click();
+  const { south } = await edgeLabelCenters(page);
+  await page.mouse.click(south.x, south.y + 6);
+  await expect(page.getByTestId('entrance-table').locator('tbody tr')).toHaveCount(1);
+  await fillNumber(page, '出入口 1 の位置（辺の始点から中心まで）', '10');
+
+  const group = page.getByRole('group', { name: '探索する駐車角度' });
+  await group.getByLabel('90°').uncheck();
+  await group.getByLabel('45°').uncheck();
+  await waitForSearch(page);
+  await expect(cards(page)).toHaveCount(0);
+  const none = page.getByTestId('no-plans');
+  await expect(none).toContainText('条件を満たす案が見つかりませんでした（60°）');
+  await expect(none).toContainText('除外の原因の内訳');
+  await expect(
+    page.getByTestId('no-plans-causes').locator('[data-cause="oneWayDeadEnd"]'),
+  ).toContainText('一方通行の行き止まり');
+  await expect(none).toContainText('90° も探索に含める');
+
+  // 90° も含めると案が出る
+  await group.getByLabel('90°').check();
+  await waitForSearch(page);
+  await expect(cards(page).first()).toBeVisible();
+  await expect(page.getByTestId('no-plans')).toHaveCount(0);
+
+  expect(errors).toEqual([]);
+});
+
+/** 2 つの長方形が重なるか（接するだけなら重ならない） */
+function overlaps(
+  p: { x: number; y: number; width: number; height: number },
+  q: { x: number; y: number; width: number; height: number },
+): boolean {
+  return p.x < q.x + q.width && q.x < p.x + p.width && p.y < q.y + q.height && q.y < p.y + p.height;
+}
+
+test('画面の重なり：出入口の番号の印と辺の長さのラベル、案を表示中の回転のハンドル', async ({
+  page,
+}) => {
+  const errors = watchErrors(page);
+  await stubGsi(page);
+  await createRectSite(page);
+  // 出入口は南の辺の中央（辺の長さのラベルの位置）
+  await addSouthEntrance(page);
+  const southLabel = async () => {
+    const boxes = await page.locator('.map-label.edge').evaluateAll((els) =>
+      els.map((e) => {
+        const r = e.getBoundingClientRect();
+        return { x: r.x, y: r.y, width: r.width, height: r.height };
+      }),
+    );
+    return boxes.reduce((p, q) => (q.y > p.y ? q : p));
+  };
+  const marker = async () => {
+    const b = await page.getByTestId('entrance-handle').boundingBox();
+    if (!b) throw new Error('entrance handle not found');
+    return b;
+  };
+  await expect.poll(async () => overlaps(await southLabel(), await marker())).toBe(false);
+  // ラベルは南の辺の上に残る（辺に沿ってずらす）
+  const lb = await southLabel();
+  const mk = await marker();
+  expect(Math.abs(lb.y + lb.height / 2 - (mk.y + mk.height / 2))).toBeLessThan(4);
+  // 拡大しても重ならない
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await page.waitForTimeout(600);
+  await expect.poll(async () => overlaps(await southLabel(), await marker())).toBe(false);
+  await page.getByRole('button', { name: 'Zoom out' }).click();
+  await page.waitForTimeout(600);
+
+  // 建物を置いて案を表示すると、回転のハンドルは建物を選んだときだけ出す
+  await page.getByRole('button', { name: /コンビニ/ }).click();
+  await waitForSearch(page);
+  await expect(cards(page).first()).toBeVisible();
+  const handle = page.getByTestId('rotate-handle');
+  await expect(handle).toHaveCount(0);
+  const lab = await page.locator('.map-label.building').boundingBox();
+  if (!lab) throw new Error('building label not found');
+  await page.mouse.click(lab.x + lab.width / 2, lab.y + lab.height / 2 + 20);
+  await expect(handle).toBeVisible();
+  // Esc で選択を外すと消える
+  await page.keyboard.press('Escape');
+  await expect(handle).toHaveCount(0);
+  // もう一度選んで、ほかの場所（敷地の外）をクリックしても消える
+  await page.mouse.click(lab.x + lab.width / 2, lab.y + lab.height / 2 + 20);
+  await expect(handle).toBeVisible();
+  const map = await page.getByTestId('map').boundingBox();
+  if (!map) throw new Error('map not found');
+  await page.mouse.click(map.x + 40, map.y + map.height / 2);
+  await expect(handle).toHaveCount(0);
+  // 案を地図に表示しなければ、選ばなくても出す
+  await page.getByLabel('選んだ案を地図に表示する').uncheck();
+  await expect(handle).toBeVisible();
 
   expect(errors).toEqual([]);
 });

@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { resolveStandards } from '../../src/config/standards';
 import { createSite } from '../../src/domain/project';
 import type { CandidateParams, StallAngle } from '../../src/domain/types';
+import { SCORING } from '../../src/config/scoring';
 import { SearchClient, workerCount, type WorkerHandle } from '../../src/compute/searchClient';
 import { createEvalContext, type EvalContext } from '../../src/layout/evaluate';
 import { evaluateFastBatch, evaluateFullBatch } from '../../src/layout/localEvaluator';
@@ -63,9 +64,9 @@ function fakeConnect(log: FakeLog, delayMs = 0): () => WorkerHandle {
       return f();
     };
     return {
-      init: (id, input, s) =>
+      init: (id, input, s, w) =>
         call(() => {
-          job = { id, ctx: createEvalContext(input, s) };
+          job = { id, ctx: createEvalContext(input, s, w) };
         }),
       fast: (id, b: CandidateParams[]) => call(() => evaluateFastBatch(ctxFor(id), b)),
       full: (id, b: CandidateParams[]) => call(() => evaluateFullBatch(ctxFor(id), b)),
@@ -96,6 +97,7 @@ describe('SearchClient', () => {
     const res = await client.run({
       input,
       std,
+      weights: SCORING,
       stallAngles: angles,
       buildableAreaM2: 500,
       onProgress: (p) => progress.push(p.fraction),
@@ -113,7 +115,7 @@ describe('SearchClient', () => {
     expect(log.created).toBe(3);
     expect(progress.length).toBeGreaterThan(0);
     // 続けて探索しても Worker は作り直さない
-    await client.run({ input, std, stallAngles: angles, buildableAreaM2: 500 });
+    await client.run({ input, std, weights: SCORING, stallAngles: angles, buildableAreaM2: 500 });
     expect(log.created).toBe(3);
     expect(log.terminated).toBe(0);
     client.dispose();
@@ -124,7 +126,13 @@ describe('SearchClient', () => {
     const input = smallInput();
     const log: FakeLog = { created: 0, terminated: 0, calls: 0 };
     const client = new SearchClient(2, fakeConnect(log, 5));
-    const first = client.run({ input, std, stallAngles: angles, buildableAreaM2: 500 });
+    const first = client.run({
+      input,
+      std,
+      weights: SCORING,
+      stallAngles: angles,
+      buildableAreaM2: 500,
+    });
     // init が終わって評価が始まるまで待つ
     await new Promise((r) => setTimeout(r, 30));
     client.cancel();
@@ -132,7 +140,13 @@ describe('SearchClient', () => {
     expect(log.terminated).toBeGreaterThan(0);
     expect(client.liveWorkers).toBe(2 - log.terminated);
 
-    const second = await client.run({ input, std, stallAngles: angles, buildableAreaM2: 500 });
+    const second = await client.run({
+      input,
+      std,
+      weights: SCORING,
+      stallAngles: angles,
+      buildableAreaM2: 500,
+    });
     expect(second.plans.length).toBeGreaterThan(0);
     expect(log.created).toBe(2 + log.terminated);
     client.dispose();
@@ -142,9 +156,21 @@ describe('SearchClient', () => {
     const input = smallInput();
     const log: FakeLog = { created: 0, terminated: 0, calls: 0 };
     const client = new SearchClient(2, fakeConnect(log, 2));
-    const first = client.run({ input, std, stallAngles: angles, buildableAreaM2: 500 });
+    const first = client.run({
+      input,
+      std,
+      weights: SCORING,
+      stallAngles: angles,
+      buildableAreaM2: 500,
+    });
     await new Promise((r) => setTimeout(r, 10));
-    const second = client.run({ input, std, stallAngles: angles, buildableAreaM2: 500 });
+    const second = client.run({
+      input,
+      std,
+      weights: SCORING,
+      stallAngles: angles,
+      buildableAreaM2: 500,
+    });
     await expect(first).rejects.toBeInstanceOf(SearchAborted);
     const res = await second;
     expect(res.plans.length).toBeGreaterThan(0);

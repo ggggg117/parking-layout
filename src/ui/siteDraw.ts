@@ -239,6 +239,16 @@ export class SiteDrawController {
     }
   }
 
+  /**
+   * 選択のモードにするが、敷地は選ばない（案を地図に表示しているとき）。
+   * 敷地の辺の中点の印が辺に沿った区画に重なり、区画を押したつもりで頂点を足してしまうため。
+   * 敷地の内側の区画でない場所（車路など）を押すと、敷地を選んで頂点を動かせる
+   */
+  enterSelectModeWithoutSite(): void {
+    if (this.draw.getMode() !== 'select') this.draw.setMode('select');
+    this.deselectAll();
+  }
+
   /** 除外エリアを選択して頂点を動かせる状態にする */
   selectExclusion(id: string): void {
     if (this.draw.getMode() !== 'select') this.draw.setMode('select');

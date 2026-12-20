@@ -23,6 +23,7 @@ import type {
 import { buildingAxes } from '../domain/building';
 import { axisAngleDiffDeg, radToDeg } from '../geo/vec';
 import { edgeAxisDeg, normalizeAxisDeg } from './axis';
+import { emptyExclusionCounts, type ExclusionCause, type ExclusionCounts } from './exclusion';
 import { candidateId } from './pipeline';
 import { compareScore, selectDiverse } from './scoring';
 import { mainAisleSpec, minAreaPerStall, stallDims } from './stallGeometry';
@@ -30,6 +31,8 @@ import { mainAisleSpec, minAreaPerStall, stallDims } from './stallGeometry';
 export interface FullEval {
   result: LayoutResult;
   excluded: string | null;
+  /** 除外の原因の内訳（excluded が null なら null） */
+  cause: ExclusionCause | null;
 }
 
 export interface Evaluator {
@@ -54,6 +57,8 @@ export interface SearchResult {
   fullCount: number;
   /** 完全評価して、除外した候補の数（一方通行が成り立たない・車いす使用者用区画が足りない） */
   excludedCount: number;
+  /** 除外した候補の原因の内訳（DECISIONS P6） */
+  excludedBy: ExclusionCounts;
   /** 枝刈りで飛ばした駐車角度 */
   prunedAngles: StallAngle[];
   elapsedMs: number;
@@ -67,6 +72,11 @@ export interface SearchOptions {
   onProgress?: (p: SearchProgress) => void;
   /** 配置可能領域の面積（駐車角度の枝刈りに使う） */
   buildableAreaM2: number;
+  /**
+   * 軸の角度をこの値に固定する（ロックした区画があるとき。DECISIONS Q2）。
+   * 角度の細かい探索はしない（開始位置と横断車路のモードだけを探す）
+   */
+  fixedAxisDeg?: number;
 }
 
 export class SearchAborted extends Error {
@@ -163,6 +173,7 @@ export async function runSearch(
   let fastCount = 0;
   let fullCount = 0;
   let excludedCount = 0;
+  const excludedBy = emptyExclusionCounts();
   const prunedAngles: StallAngle[] = [];
   const seenFull = new Set<string>();
 
@@ -189,7 +200,8 @@ export async function runSearch(
     return cands.map((params, i) => ({ params, fast: flat[i] ?? 0 }));
   };
 
-  const axes = axisCandidates(site, building, p);
+  const fixed = opts.fixedAxisDeg;
+  const axes = fixed !== undefined ? [normalizeAxisDeg(fixed)] : axisCandidates(site, building, p);
   const angles = [...opts.stallAngles].sort(
     (a, b) => minAreaPerStall(a, std) - minAreaPerStall(b, std),
   );
@@ -237,7 +249,7 @@ export async function runSearch(
       .map(([a]) => a);
     const known = new Set(axes.map((a) => a.toFixed(3)));
     const newAxes: number[] = [];
-    for (const a of topAxes) {
+    for (const a of fixed !== undefined ? [] : topAxes) {
       for (
         let d = p.refineAngleStepDeg;
         d <= p.refineAngleRangeDeg + 1e-9;
@@ -358,8 +370,10 @@ export async function runSearch(
         for (const r of res.flat()) {
           fullCount++;
           used++;
-          if (r.excluded) excludedCount++;
-          else if (r.result.metrics.total > 0) {
+          if (r.excluded) {
+            excludedCount++;
+            if (r.cause) excludedBy[r.cause]++;
+          } else if (r.result.metrics.total > 0) {
             valid.push(r.result);
             const k = keyOf(r.result);
             groupBest.set(k, Math.max(groupBest.get(k) ?? 0, r.result.metrics.total));
@@ -394,6 +408,7 @@ export async function runSearch(
     fastCount,
     fullCount,
     excludedCount,
+    excludedBy,
     prunedAngles,
     elapsedMs: Date.now() - t0,
   };

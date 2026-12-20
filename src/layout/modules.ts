@@ -15,6 +15,13 @@
  * 端に置く。横断車路で減る台数（2 本の車路の間の列の分）も動的計画法の中で数えるので、
  * 横断車路のモードごとに最適な並べ方を選ぶ。
  *
+ * 軽自動車の列（DECISIONS Q3・P8）：標準の列（奥行き D・ピッチ P）を積んだ先の余りに、軽自動車の列
+ * （奥行き Dk・ピッチ Pk）を maxRows 本まで置ける。奥行きが D に足りない余りの帯には軽の列が入り、
+ * 軽の列どうしのダブル（Dk + a + Dk）も作れる。軽の列は標準の列のあとにだけ置く（標準の列の位置は
+ * M4 までと同じ。余りの大きさは開始位置の探索で変わる）。軽の区画は「上限の割合」（keiRatio）までに
+ * する：軽の台数 ≤ keiRatio × 総台数（solveWithKei）。keiRatio が 0 なら軽の列を考えない
+ * （M4 までと同じ結果）。
+ *
  * 角度付きの区画（一方通行）：主車路の向きを y の順に交互（firstDir, −firstDir, …）にする。
  * 区画は進行方向へ傾ける（奥の辺が進行方向へ D·cotθ ずれる）。横断車路は一方通行のループの一部で、
  * 下の車路の下流側の端では上へ、上流側の端では下へ向かう（M4 の確認）。
@@ -32,6 +39,20 @@ import {
 
 export type RowFace = 'below' | 'above';
 export type AisleDir = 1 | -1;
+/** 列の種類：標準の区画の列か、軽自動車の区画の列か */
+export type RowKind = 'standard' | 'kei';
+
+/** 軽自動車の列の寸法と上限（DECISIONS Q3・P8） */
+export interface KeiRowSpec {
+  /** 列の奥行き Dk */
+  D: number;
+  /** 区画のピッチ Pk */
+  P: number;
+  /** 軽の区画の上限の割合（0 より大きい） */
+  ratio: number;
+  /** 軽の列の数の上限（1 つの島） */
+  maxRows: number;
+}
 
 export interface StripPlanInput {
   /** 島（列の座標系に回したもの） */
@@ -54,6 +75,8 @@ export interface StripPlanInput {
   entranceX: number | null;
   /** いちばん下の主車路の進行方向（一方通行の向きを反転して再試行するときは −1）。既定は 1 */
   firstDir?: AisleDir;
+  /** 軽自動車の列（なければ標準の列だけ） */
+  kei?: KeiRowSpec | null;
 }
 
 /** 横断車路の帯と、主車路の区間のどちらの端にあるか */
@@ -84,6 +107,8 @@ export interface RowStrip {
   slope: number;
   /** 前辺（車路に接する辺）の y */
   yFront: number;
+  /** 列の種類（標準・軽自動車） */
+  rowKind: RowKind;
 }
 
 export type Strip = AisleStrip | RowStrip;
@@ -92,6 +117,8 @@ export interface StripPlan {
   strips: Strip[];
   /** 横断車路を除いたあとの台数（動的計画法の値） */
   stalls: number;
+  /** そのうち軽自動車の区画 */
+  kei: number;
   aisles: number;
   rows: number;
 }
@@ -102,10 +129,14 @@ export interface RowSpec {
   face: RowFace;
   /** 向いている車路の進行方向 */
   dir: AisleDir;
+  /** 列の種類。既定は標準 */
+  kind?: RowKind;
 }
 
 export interface StripContext {
   readonly input: StripPlanInput;
+  /** 列の奥行きとピッチ（列の種類ごと） */
+  rowDims(kind: RowKind): { D: number; P: number };
   /** 主車路の帯 [ya, ya + a] を置ける x 区間 */
   aisleFree(ya: number): Interval[];
   rowBand(row: RowSpec): Band;
@@ -134,7 +165,10 @@ function containing(segs: readonly Interval[], c: Interval): number {
 }
 
 export function createStripContext(input: StripPlanInput): StripContext {
-  const { polys, D, a, P, cot, crossWidth: w, crossMode, entranceX } = input;
+  const { polys, a, cot, crossWidth: w, crossMode, entranceX } = input;
+  const dimsStd = { D: input.D, P: input.P };
+  const dimsKei = input.kei ? { D: input.kei.D, P: input.kei.P } : dimsStd;
+  const rowDims = (kind: RowKind): { D: number; P: number } => (kind === 'kei' ? dimsKei : dimsStd);
   const aisleMemo = new Map<number, Interval[]>();
   const rowMemo = new Map<string, number>();
   const crossMemo = new Map<string, CrossBand[]>();
@@ -153,6 +187,7 @@ export function createStripContext(input: StripPlanInput): StripContext {
   const rowBand = (row: RowSpec): Band => {
     // 奥へ進むと進行方向へずれる。下の車路を向く列は奥が +y、上の車路を向く列は奥が −y
     const below = row.face === 'below';
+    const { D } = rowDims(row.kind ?? 'standard');
     return {
       ya: row.ya,
       yb: row.ya + D,
@@ -161,14 +196,17 @@ export function createStripContext(input: StripPlanInput): StripContext {
     };
   };
 
-  const facedAisleYa = (row: RowSpec): number => (row.face === 'below' ? row.ya - a : row.ya + D);
+  const facedAisleYa = (row: RowSpec): number =>
+    row.face === 'below' ? row.ya - a : row.ya + rowDims(row.kind ?? 'standard').D;
 
   const rowFree = (row: RowSpec, obstacles: readonly Ring[] = []): Interval[] =>
     intersectIntervals(freeIntervals(polys, rowBand(row), obstacles), aisleFree(facedAisleYa(row)));
 
   const rowValue = (row: RowSpec, obstacles: readonly Ring[] = []): number => {
+    const kind = row.kind ?? 'standard';
+    const { P } = rowDims(kind);
     if (obstacles.length > 0) return countInIntervals(rowFree(row, obstacles), P);
-    const k = `${key(row.ya)}|${row.face}|${row.dir}`;
+    const k = `${key(row.ya)}|${row.face}|${row.dir}|${kind}`;
     let v = rowMemo.get(k);
     if (v === undefined) {
       v = countInIntervals(rowFree(row), P);
@@ -239,7 +277,7 @@ export function createStripContext(input: StripPlanInput): StripContext {
     return v;
   };
 
-  return { input, aisleFree, rowBand, rowFree, rowValue, crossBands, crossRings };
+  return { input, rowDims, aisleFree, rowBand, rowFree, rowValue, crossBands, crossRings };
 }
 
 // ---------------------------------------------------------------------------
@@ -249,124 +287,319 @@ export function createStripContext(input: StripPlanInput): StripContext {
 type State = 'S' | 'A' | 'F' | 'P';
 /** 置いた主車路の本数：0、奇数、2 以上の偶数 */
 type K = 0 | 1 | 2;
-type Choice = 'end' | 'A' | 'F' | 'P';
+/** 遷移：主車路、列（F：下の車路を向く、P：上の車路を向く。k は軽自動車の列） */
+type Step = 'A' | 'F' | 'P' | 'Fk' | 'Pk';
+
+/** 状態：y、状態、車路の本数、直前の車路のあとの列の種類の並び（横断車路で失う台数の計算に使う） */
+interface Pos {
+  y: number;
+  s: State;
+  k: K;
+  tail: string;
+}
 
 interface Value {
   stalls: number;
+  kei: number;
   aisles: number;
   rows: number;
 }
 
-interface Memo {
-  value: Value;
-  choice: Choice;
-}
+const ZERO: Value = { stalls: 0, kei: 0, aisles: 0, rows: 0 };
 
-const ZERO: Value = { stalls: 0, aisles: 0, rows: 0 };
-
+/** 台数が多い → 車路が少ない → 列が少ない → 軽が少ない */
 function better(p: Value, q: Value): boolean {
   if (p.stalls !== q.stalls) return p.stalls > q.stalls;
   if (p.aisles !== q.aisles) return p.aisles < q.aisles;
-  return p.rows < q.rows;
+  if (p.rows !== q.rows) return p.rows < q.rows;
+  return p.kei < q.kei;
 }
 
-function plus(v: Value, stalls: number, aisles: number, rows: number): Value {
-  return { stalls: v.stalls + stalls, aisles: v.aisles + aisles, rows: v.rows + rows };
+function plus(v: Value, w: Value): Value {
+  return {
+    stalls: v.stalls + w.stalls,
+    kei: v.kei + w.kei,
+    aisles: v.aisles + w.aisles,
+    rows: v.rows + w.rows,
+  };
 }
 
 const nextK = (k: K): K => (k === 1 ? 2 : 1);
 
-export function planStrips(ctx: StripContext): StripPlan {
-  const { y0, yMax, D, a } = ctx.input;
+/** 列の種類の記号（直前の列の種類の並び） */
+const KIND_CODE: Record<RowKind, string> = { standard: 's', kei: 'k' };
+const kindOf = (c: string | undefined): RowKind => (c === 'k' ? 'kei' : 'standard');
+const stepKind = (step: Step): RowKind => (step === 'Fk' || step === 'Pk' ? 'kei' : 'standard');
+const posKey = (p: Pos): string => `${key(p.y)}|${p.s}|${p.k}|${p.tail}`;
+
+/** 帯を積む遷移（動的計画法の両方の向きで使う） */
+function createWalker(ctx: StripContext) {
+  const { y0, yMax, a } = ctx.input;
   const f: AisleDir = ctx.input.firstDir ?? 1;
   /** 次に置く主車路の進行方向（下から交互に f, −f, …） */
   const nextDir = (k: K): AisleDir => (k === 1 ? -f : f) as AisleDir;
   /** 最後に置いた主車路の進行方向 */
   const lastDir = (k: K): AisleDir => (k === 1 ? f : -f) as AisleDir;
-  const memo = new Map<string, Memo | null>();
   const fits = (y: number): boolean => y <= yMax + EPS_M;
+  const depth = (kind: RowKind): number => ctx.rowDims(kind).D;
+  const lossMemo = new Map<string, [number, number]>();
 
-  /** 2 本の主車路の間の列が、横断車路で失う台数 */
-  const crossLoss = (y: number, s: State, k: K): number => {
-    if (k === 0 || (s !== 'F' && s !== 'P')) return 0;
-    const rows: RowSpec[] =
-      s === 'F'
-        ? [{ ya: y - D, face: 'below', dir: lastDir(k) }]
-        : [
-            { ya: y - 2 * D, face: 'below', dir: lastDir(k) },
-            { ya: y - D, face: 'above', dir: nextDir(k) },
-          ];
-    const lowerYa = (s === 'F' ? y - D : y - 2 * D) - a;
+  /** 2 本の主車路の間の列が、横断車路で失う台数（うち軽） */
+  const crossLossOf = (p: Pos): [number, number] => {
+    const { y, s, k, tail } = p;
+    const rows: RowSpec[] = [];
+    let lowerYa: number;
+    if (s === 'F') {
+      const kf = kindOf(tail[0]);
+      const ya = y - depth(kf);
+      rows.push({ ya, face: 'below', dir: lastDir(k), kind: kf });
+      lowerYa = ya - a;
+    } else {
+      const kf = kindOf(tail[0]);
+      const kp = kindOf(tail[1]);
+      const yp = y - depth(kp);
+      const yf = yp - depth(kf);
+      rows.push({ ya: yf, face: 'below', dir: lastDir(k), kind: kf });
+      rows.push({ ya: yp, face: 'above', dir: nextDir(k), kind: kp });
+      lowerYa = yf - a;
+    }
     const bands = ctx.crossRings(lowerYa, y);
-    if (bands.length === 0) return 0;
+    if (bands.length === 0) return [0, 0];
     let loss = 0;
-    for (const r of rows) loss += ctx.rowValue(r) - ctx.rowValue(r, bands);
-    return loss;
+    let lossKei = 0;
+    for (const r of rows) {
+      const d = ctx.rowValue(r) - ctx.rowValue(r, bands);
+      loss += d;
+      if (r.kind === 'kei') lossKei += d;
+    }
+    return [loss, lossKei];
+  };
+  const crossLoss = (p: Pos): [number, number] => {
+    if (p.k === 0 || (p.s !== 'F' && p.s !== 'P')) return [0, 0];
+    const lk = posKey(p);
+    let v = lossMemo.get(lk);
+    if (!v) {
+      v = crossLossOf(p);
+      lossMemo.set(lk, v);
+    }
+    return v;
   };
 
-  const best = (y: number, s: State, k: K): Memo | null => {
-    const mk = `${key(y)}|${s}|${k}`;
+  /** p から step で進んだ先の状態と、増える値。進めなければ null */
+  const advance = (p: Pos, step: Step): { to: Pos; gain: Value } | null => {
+    const { y, s, k, tail } = p;
+    if (step === 'A') {
+      if (s === 'A' || !fits(y + a)) return null;
+      const [loss, lossKei] = crossLoss(p);
+      return {
+        to: { y: y + a, s: 'A', k: nextK(k), tail: '' },
+        gain: { stalls: -loss, kei: -lossKei, aisles: 1, rows: 0 },
+      };
+    }
+    const kind = stepKind(step);
+    const D = depth(kind);
+    const code = KIND_CODE[kind];
+    if (step === 'F' || step === 'Fk') {
+      if (s !== 'A' || !fits(y + D)) return null;
+      const n = ctx.rowValue({ ya: y, face: 'below', dir: lastDir(k), kind });
+      return {
+        to: { y: y + D, s: 'F', k, tail: code },
+        gain: { stalls: n, kei: kind === 'kei' ? n : 0, aisles: 0, rows: 1 },
+      };
+    }
+    if ((s !== 'S' && s !== 'F') || !fits(y + D + a)) return null;
+    const n = ctx.rowValue({ ya: y, face: 'above', dir: nextDir(k), kind });
+    return {
+      to: { y: y + D, s: 'P', k, tail: s === 'F' ? tail + code : code },
+      gain: { stalls: n, kei: kind === 'kei' ? n : 0, aisles: 0, rows: 1 },
+    };
+  };
+
+  /** 選んだ遷移の並びから帯の列を作る */
+  const build = (steps: readonly Step[], value: Value): StripPlan => {
+    const strips: Strip[] = [];
+    let p: Pos = { y: y0, s: 'S', k: 0, tail: '' };
+    let aisleCount = 0;
+    let rowCount = 0;
+    for (const step of steps) {
+      if (step === 'A') {
+        strips.push({ kind: 'aisle', index: aisleCount, ya: p.y, yb: p.y + a, dir: nextDir(p.k) });
+        aisleCount++;
+      } else {
+        const rowKind = stepKind(step);
+        const face: RowFace = step === 'F' || step === 'Fk' ? 'below' : 'above';
+        const dir = face === 'below' ? lastDir(p.k) : nextDir(p.k);
+        const band = ctx.rowBand({ ya: p.y, face, dir, kind: rowKind });
+        strips.push({
+          kind: 'row',
+          index: rowCount,
+          ya: p.y,
+          yb: p.y + depth(rowKind),
+          face,
+          aisleIndex: face === 'below' ? aisleCount - 1 : aisleCount,
+          slope: band.slope,
+          yFront: band.yFront,
+          rowKind,
+        });
+        rowCount++;
+      }
+      const next = advance(p, step);
+      if (!next) break;
+      p = next.to;
+    }
+    return { strips, ...value };
+  };
+
+  return { start: { y: y0, s: 'S', k: 0, tail: '' } as Pos, advance, build };
+}
+
+/** 標準の列だけで、台数が最大になる並べ方（後ろ向きの動的計画法。M4 までと同じ） */
+function solveStandard(ctx: StripContext): StripPlan {
+  const w = createWalker(ctx);
+  const memo = new Map<string, { value: Value; choice: Step | 'end' } | null>();
+  const best = (p: Pos): { value: Value; choice: Step | 'end' } | null => {
+    const mk = posKey(p);
     if (memo.has(mk)) return memo.get(mk) ?? null;
-    let res: Memo | null = null;
-    const consider = (v: Value, choice: Choice): void => {
+    let res: { value: Value; choice: Step | 'end' } | null = null;
+    const consider = (v: Value, choice: Step | 'end'): void => {
       if (!res || better(v, res.value)) res = { value: v, choice };
     };
-    if (s !== 'P') consider(ZERO, 'end');
-    if (s !== 'A' && fits(y + a)) {
-      const next = best(y + a, 'A', nextK(k));
-      if (next) consider(plus(next.value, -crossLoss(y, s, k), 1, 0), 'A');
-    }
-    if (s === 'A' && fits(y + D)) {
-      const next = best(y + D, 'F', k);
-      const gain = ctx.rowValue({ ya: y, face: 'below', dir: lastDir(k) });
-      if (next) consider(plus(next.value, gain, 0, 1), 'F');
-    }
-    if ((s === 'S' || s === 'F') && fits(y + D + a)) {
-      const next = best(y + D, 'P', k);
-      const gain = ctx.rowValue({ ya: y, face: 'above', dir: nextDir(k) });
-      if (next) consider(plus(next.value, gain, 0, 1), 'P');
+    if (p.s !== 'P') consider(ZERO, 'end');
+    for (const step of ['A', 'F', 'P'] as const) {
+      const r = w.advance(p, step);
+      if (!r) continue;
+      const next = best(r.to);
+      if (next) consider(plus(next.value, r.gain), step);
     }
     memo.set(mk, res);
     return res;
   };
-
-  const root = best(y0, 'S', 0);
-  const strips: Strip[] = [];
-  if (!root) return { strips, stalls: 0, aisles: 0, rows: 0 };
-
-  // 選んだ遷移をたどって帯の列を作る
-  let y = y0;
-  let s: State = 'S';
-  let k: K = 0;
-  let aisleCount = 0;
-  let rowCount = 0;
+  const root = best(w.start);
+  if (!root) return { strips: [], stalls: 0, kei: 0, aisles: 0, rows: 0 };
+  const steps: Step[] = [];
+  let p = w.start;
   for (;;) {
-    const m = memo.get(`${key(y)}|${s}|${k}`);
+    const m = memo.get(posKey(p));
     if (!m || m.choice === 'end') break;
-    if (m.choice === 'A') {
-      strips.push({ kind: 'aisle', index: aisleCount, ya: y, yb: y + a, dir: nextDir(k) });
-      aisleCount++;
-      y += a;
-      s = 'A';
-      k = nextK(k);
-    } else {
-      const face: RowFace = m.choice === 'F' ? 'below' : 'above';
-      const dir = face === 'below' ? lastDir(k) : nextDir(k);
-      const band = ctx.rowBand({ ya: y, face, dir });
-      strips.push({
-        kind: 'row',
-        index: rowCount,
-        ya: y,
-        yb: y + D,
-        face,
-        aisleIndex: face === 'below' ? aisleCount - 1 : aisleCount,
-        slope: band.slope,
-        yFront: band.yFront,
-      });
-      rowCount++;
-      y += D;
-      s = m.choice;
+    steps.push(m.choice);
+    const r = w.advance(p, m.choice);
+    if (!r) break;
+    p = r.to;
+  }
+  return w.build(steps, root.value);
+}
+
+/**
+ * 軽自動車の列を含む並べ方（DECISIONS Q3・P8）。標準の列を積んだ先に、軽の列を maxRows 本まで置く。
+ *
+ * 前向きの動的計画法で、標準の列だけで各状態に至る最大の台数を求め、各状態から軽の列で終える
+ * 並べ方をすべて試す。上限の割合（軽 ≤ r × 総台数）を守るもののうち、台数が最大のものを選ぶ。
+ * 軽の台数は終わりの部分だけで決まり、手前の台数は多いほど上限も守りやすいので、これで最適になる。
+ */
+function solveWithKei(ctx: StripContext, kei: KeiRowSpec): StripPlan {
+  const w = createWalker(ctx);
+  const ratio = kei.ratio;
+  // 1. 標準の列だけでたどれる状態と遷移（y の順に処理する。遷移で y は必ず増える）
+  interface Node {
+    p: Pos;
+    value: Value | null;
+    prev: string | null;
+    step: Step | null;
+    edges: Array<{ step: Step; to: string; gain: Value }>;
+  }
+  const nodes = new Map<string, Node>();
+  const startKey = posKey(w.start);
+  nodes.set(startKey, { p: w.start, value: ZERO, prev: null, step: null, edges: [] });
+  const stack: string[] = [startKey];
+  while (stack.length > 0) {
+    const node = nodes.get(stack.pop() as string) as Node;
+    for (const step of ['A', 'F', 'P'] as const) {
+      const r = w.advance(node.p, step);
+      if (!r) continue;
+      const k = posKey(r.to);
+      node.edges.push({ step, to: k, gain: r.gain });
+      if (!nodes.has(k)) {
+        nodes.set(k, { p: r.to, value: null, prev: null, step: null, edges: [] });
+        stack.push(k);
+      }
     }
   }
-  return { strips, ...root.value };
+  const order = [...nodes.entries()].sort((x, y) => x[1].p.y - y[1].p.y);
+  for (const [k, node] of order) {
+    if (!node.value) continue;
+    for (const e of node.edges) {
+      const to = nodes.get(e.to) as Node;
+      const v = plus(node.value, e.gain);
+      if (!to.value || better(v, to.value)) {
+        to.value = v;
+        to.prev = k;
+        to.step = e.step;
+      }
+    }
+  }
+
+  // 2. 各状態から、軽の列で終える並べ方（軽の列は 1 本以上 maxRows 本まで。空の終わり方は別に数える）
+  const endings = (p: Pos, m: number, hasKei: boolean): Array<{ value: Value; steps: Step[] }> => {
+    const out: Array<{ value: Value; steps: Step[] }> = [];
+    if (hasKei && p.s !== 'P') out.push({ value: ZERO, steps: [] });
+    for (const step of ['A', 'Fk', 'Pk'] as const) {
+      if (step !== 'A' && m >= kei.maxRows) continue;
+      const r = w.advance(p, step);
+      if (!r) continue;
+      const m2 = step === 'A' ? m : m + 1;
+      for (const e of endings(r.to, m2, hasKei || step !== 'A')) {
+        out.push({ value: plus(r.gain, e.value), steps: [step, ...e.steps] });
+      }
+    }
+    return out;
+  };
+
+  // 標準の列だけで終える並べ方のうち最良のもの（軽は 0 台なので上限を必ず守る）
+  let best: { value: Value; at: string; tail: Step[] } | null = null;
+  const reached = order.filter(([, n]) => n.value !== null) as Array<
+    [string, Node & { value: Value }]
+  >;
+  for (const [k, node] of reached) {
+    if (node.p.s === 'P') continue;
+    if (!best || better(node.value, best.value)) best = { value: node.value, at: k, tail: [] };
+  }
+  // 軽の列で増える台数の上限：1 列の台数は、帯の長さ（多角形の x の範囲）を Pk で割った数を超えない。
+  // これに届かない状態は、軽の列で終えても最良を超えないので、終わり方を数えない（結果は変わらない）
+  let xMin = Number.POSITIVE_INFINITY;
+  let xMax = Number.NEGATIVE_INFINITY;
+  for (const poly of ctx.input.polys)
+    for (const q of poly.outer) {
+      xMin = Math.min(xMin, q.x);
+      xMax = Math.max(xMax, q.x);
+    }
+  const keiGainMax = kei.maxRows * (Math.floor(Math.max(0, xMax - xMin) / kei.P) + 1);
+  reached.sort((x, y) => y[1].value.stalls - x[1].value.stalls);
+  for (const [k, node] of reached) {
+    if (best && node.value.stalls + keiGainMax < best.value.stalls) break;
+    for (const e of endings(node.p, 0, false)) {
+      const v = plus(node.value, e.value);
+      if (v.kei > ratio * v.stalls + 1e-9) continue;
+      if (!best || better(v, best.value)) best = { value: v, at: k, tail: e.steps };
+    }
+  }
+  if (!best) return { strips: [], stalls: 0, kei: 0, aisles: 0, rows: 0 };
+
+  // 3. 手前の遷移をたどる
+  const head: Step[] = [];
+  let cur: string | null = best.at;
+  while (cur !== null) {
+    const node = nodes.get(cur);
+    if (!node || node.step === null) break;
+    head.push(node.step);
+    cur = node.prev;
+  }
+  head.reverse();
+  return w.build([...head, ...best.tail], best.value);
+}
+
+/** 台数が最大になる帯の並べ方。軽自動車の列があれば、軽の台数を上限の割合までにする */
+export function planStrips(ctx: StripContext): StripPlan {
+  const kei = ctx.input.kei;
+  if (!kei || kei.ratio <= 0 || kei.maxRows <= 0) return solveStandard(ctx);
+  return solveWithKei(ctx, kei);
 }

@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import ref from '../fixtures/projection_ref.json';
 import {
+  meridianConvergenceDeg,
   ZONES,
   ZONE_ORIGIN,
   ZONE_SCALE_FACTOR,
@@ -134,5 +135,22 @@ describe('系番号の変更（座標の変換し直し）', () => {
     const out = reprojectRing(ring, 9, 9);
     expect(out).toEqual(ring);
     expect(out[0]).not.toBe(ring[0]);
+  });
+});
+
+describe('子午線収差（PDF の方位記号）', () => {
+  it('系の原点の経線上では 0、東では負（真北は座標北より西）、西では正。大きさは Δλ·sin φ に近い', () => {
+    const at = (lng: number, lat: number): number =>
+      meridianConvergenceDeg(toPlane([lng, lat], 9), 9);
+    // IX 系の原点：東経 139°50′、北緯 36°
+    expect(at(139 + 50 / 60, 36)).toBeCloseTo(0, 6);
+    const east = at(140.12, 35.61);
+    const west = at(139.5, 35.61);
+    expect(east).toBeLessThan(0);
+    expect(west).toBeGreaterThan(0);
+    const approx = (lng: number, lat: number): number =>
+      (lng - (139 + 50 / 60)) * Math.sin((lat * Math.PI) / 180);
+    expect(-east).toBeCloseTo(approx(140.12, 35.61), 2);
+    expect(-west).toBeCloseTo(approx(139.5, 35.61), 2);
   });
 });

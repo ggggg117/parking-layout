@@ -5,7 +5,7 @@
  *   加重和 = walk·平均歩行距離/√敷地面積 + front·(1 − 正面側の割合)
  *          + rowCv·列の台数の変動係数 + accessibleCrossings·車いす区画から入口までの車路の横断数の平均
  *
- * 値は仮の値（仕様に値がない）。設定画面から変えられるようにする予定（M5）。TODO: 要確認
+ * 値は仮の値（仕様に値がない）。設定の画面「5. 設定」で変えられる（DECISIONS M5-8）。TODO: 要確認
  */
 
 export interface ScoringWeights {
