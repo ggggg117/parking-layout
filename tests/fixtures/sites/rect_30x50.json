@@ -1,0 +1,69 @@
+{
+  "name": "rect_30x50",
+  "summary": "長方形 30×50m（東西 30m・南北 50m）、建物なし、南の短辺（道路）に出入口 1 か所",
+  "epsgZone": 9,
+  "origin": [1000, 2000],
+  "outer": [
+    [0, 0],
+    [30, 0],
+    [30, 50],
+    [0, 50]
+  ],
+  "roadEdges": [0],
+  "setbackM": 0,
+  "building": null,
+  "entrances": [{ "edgeIndex": 0, "t": 0.5, "widthM": 6, "kind": "both" }],
+  "exclusions": [],
+  "cases": [
+    {
+      "id": "1-1",
+      "params": { "axisDeg": 0, "offsetM": 0, "stallAngleDeg": 90, "crossAisleMode": "none" },
+      "expected": { "total": 72, "parkingAreaM2": 1440 }
+    },
+    {
+      "id": "1-2",
+      "params": { "axisDeg": 0, "offsetM": 0, "stallAngleDeg": 90, "crossAisleMode": "oneEnd" },
+      "expected": { "total": 60, "parkingAreaM2": 1410 }
+    },
+    {
+      "id": "1-3",
+      "params": { "axisDeg": 0, "offsetM": 0, "stallAngleDeg": 90, "crossAisleMode": "both" },
+      "expected": { "total": 52, "parkingAreaM2": 1430 }
+    },
+    {
+      "id": "1-4",
+      "params": { "axisDeg": 90, "offsetM": 0, "stallAngleDeg": 90, "crossAisleMode": "none" },
+      "expected": { "total": 60, "parkingAreaM2": 1350 }
+    },
+    {
+      "id": "1-5",
+      "params": { "axisDeg": 90, "offsetM": 0, "stallAngleDeg": 90, "crossAisleMode": "oneEnd" },
+      "expected": { "total": 57, "parkingAreaM2": 1342.5 }
+    },
+    {
+      "id": "1-6",
+      "params": { "axisDeg": 90, "offsetM": 0, "stallAngleDeg": 90, "crossAisleMode": "both" },
+      "expected": { "total": 55, "parkingAreaM2": 1347.5 }
+    },
+    {
+      "id": "1-7",
+      "params": { "axisDeg": 0, "offsetM": 0, "stallAngleDeg": 60, "crossAisleMode": "both" },
+      "expected": { "total": 38, "parkingAreaM2": 1284.97 }
+    },
+    {
+      "id": "1-8",
+      "params": { "axisDeg": 0, "offsetM": 0, "stallAngleDeg": 45, "crossAisleMode": "both" },
+      "expected": { "total": 24 }
+    },
+    {
+      "id": "1-9",
+      "params": { "axisDeg": 90, "offsetM": 0, "stallAngleDeg": 60, "crossAisleMode": "both" },
+      "expected": { "total": 44 }
+    },
+    {
+      "id": "1-10",
+      "params": { "axisDeg": 90, "offsetM": 0, "stallAngleDeg": 45, "crossAisleMode": "both" },
+      "expected": { "total": 42 }
+    }
+  ]
+}

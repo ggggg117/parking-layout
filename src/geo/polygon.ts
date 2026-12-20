@@ -431,3 +431,39 @@ export function containsConvexRing(A: PolygonM, ring: Ring, tol: number = EPS_M)
 // 「ring − offset(A, +tol) が空」で判定する予定（M4 で追加する）。
 // 注意：「ring − A の面積が小さい」で判定する方法は使わない。区画の角が 10cm はみ出しても
 // はみ出した部分の面積は小さく、収まっていると誤判定するため。
+
+/**
+ * 2 つの凸多角形の内部が、tol を超えて重なるか（分離軸の判定）。
+ * 辺を接するだけ、または tol 以内の食い込みは重なりとみなさない。
+ */
+export function convexRingsOverlap(a: Ring, b: Ring, tol: number = EPS_M): boolean {
+  for (const ring of [a, b]) {
+    const n = ring.length;
+    for (let i = 0; i < n; i++) {
+      const p = ring[i] as Vec2;
+      const q = ring[(i + 1) % n] as Vec2;
+      const ex = q.x - p.x;
+      const ey = q.y - p.y;
+      const len = Math.hypot(ex, ey);
+      if (len < 1e-12) continue;
+      const nx = -ey / len;
+      const ny = ex / len;
+      let aMin = Number.POSITIVE_INFINITY;
+      let aMax = Number.NEGATIVE_INFINITY;
+      for (const v of a) {
+        const d = v.x * nx + v.y * ny;
+        if (d < aMin) aMin = d;
+        if (d > aMax) aMax = d;
+      }
+      let bMin = Number.POSITIVE_INFINITY;
+      let bMax = Number.NEGATIVE_INFINITY;
+      for (const v of b) {
+        const d = v.x * nx + v.y * ny;
+        if (d < bMin) bMin = d;
+        if (d > bMax) bMax = d;
+      }
+      if (Math.min(aMax, bMax) - Math.max(aMin, bMin) <= tol) return false;
+    }
+  }
+  return true;
+}

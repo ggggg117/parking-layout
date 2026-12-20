@@ -9,6 +9,8 @@ export type Vec2 = { x: number; y: number };
 
 /** 長さの許容誤差：1mm */
 export const EPS_M = 1e-3;
+/** 浮動小数点の誤差だけを許す長さの許容誤差 [m]（区画と車路の重なりの判定などに使う） */
+export const EPS_GEOM_M = 1e-6;
 /** 重なりとみなす面積の下限 [m²]（仕様 10.2） */
 export const EPS_AREA_M2 = 1e-4;
 /** 角度の許容誤差 [deg] */

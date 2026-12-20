@@ -35,7 +35,9 @@ import {
 } from './siteActions';
 import { moveEntranceTo, placeEntranceAt, roundRotation, setPlacingEntrance } from './inputActions';
 import { BUILDING_FILL_LAYER, OverlayLayers, type OverlayData } from './overlayLayers';
-import { currentStandards, useBuildable, useStandards } from './derived';
+import { aisleArrows } from '../layout/drawing';
+import { aisleRects } from '../layout/metrics';
+import { currentStandards, useBuildable, useLayout, useStandards } from './derived';
 import { formatArea, formatDeg, formatLength } from './format';
 
 /** 回転のハンドルを置く、建物の正面からの距離 [m]（画面の操作用。基準値ではない） */
@@ -118,11 +120,13 @@ export function MapView() {
   const drawTarget = useUiStore((s) => s.drawTarget);
   const placing = useUiStore((s) => s.placing);
   const showBuildable = useUiStore((s) => s.showBuildable);
+  const showLayout = useUiStore((s) => s.showLayout);
   const site = useProjectStore((s) => s.project.site);
   const building = useProjectStore((s) => s.project.building);
   const entrances = useProjectStore((s) => s.project.entrances);
   const exclusions = useProjectStore((s) => s.project.exclusions);
   const buildable = useBuildable();
+  const layout = useLayout();
   const std = useStandards();
 
   // 地図と Terra Draw を 1 回だけ作る
@@ -351,6 +355,7 @@ export function MapView() {
         corners: [],
         entrances: [],
         showBuildable,
+        layout: null,
       });
       return;
     }
@@ -383,9 +388,21 @@ export function MapView() {
           : [];
       }),
       showBuildable,
+      layout:
+        layout && showLayout
+          ? {
+              stalls: layout.result.stalls.map((st) => ringsToLngLat([st.polygon], z)),
+              aisles: [...layout.result.aisles, ...layout.result.connectors].flatMap((a) =>
+                aisleRects(a).map((r) => ({ coords: ringsToLngLat([r], z), kind: a.kind })),
+              ),
+              arrows: layout.result.aisles.flatMap((a) =>
+                aisleArrows(a).map((r) => ringsToLngLat([r], z)),
+              ),
+            }
+          : null,
     };
     ov.update(data);
-  }, [ready, site, building, entrances, buildable, showBuildable, std]);
+  }, [ready, site, building, entrances, buildable, showBuildable, std, layout, showLayout]);
 
   // 建物の回転のハンドル
   useEffect(() => {
