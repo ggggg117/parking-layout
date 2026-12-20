@@ -135,7 +135,7 @@ export function turnaroundRect(
 
 export interface TurnSector {
   node: number;
-  /** 扇形を分けた凸の四角形（区画との重なりの判定に使う） */
+  /** 扇形を分けた凸の五角形（区画との重なりの判定に使う。扇形を少し広めに覆う） */
   pieces: Ring[];
   /** 扇形の外形（表示用） */
   outline: Ring;
@@ -169,29 +169,25 @@ export function turnSector(
   const B = add(J, scale(o2, w2 / 2 - R));
   const t = cross(sub(B, A), u2) / c12;
   const C = add(A, scale(u1, t));
-  const m = Math.max(1, Math.ceil(deg / CIRCULATION.turnArcStepDeg));
+  const m = Math.max(1, Math.ceil(deg / CIRCULATION.turnArcStepDeg - 1e-9));
   const a0 = Math.atan2(o1.y, o1.x);
-  const at = (k: number): Vec2 => {
-    const th = a0 + (s * phi * k) / m;
-    return { x: Math.cos(th), y: Math.sin(th) };
-  };
+  const step = phi / m;
+  const dirAt = (th: number): Vec2 => ({ x: Math.cos(a0 + s * th), y: Math.sin(a0 + s * th) });
+  // 外側の円弧は外接する折れ線で覆う（接線どうしの交点。両端の辺は車路の外側の縁の上にあるので、
+  // 車路の外にははみ出さない）。内側の円弧は内接する折れ線（弦）で、どちらも扇形を少し広めに取る
+  const tangentAt = (k: number): Vec2 => add(C, scale(dirAt(k * step), R));
+  const cornerAt = (k: number): Vec2 =>
+    add(C, scale(dirAt((k + 0.5) * step), R / Math.cos(step / 2)));
+  const innerAt = (k: number): Vec2 => add(C, scale(dirAt(k * step), rIn));
   const pieces: Ring[] = [];
-  const outerPts: Vec2[] = [];
+  const outerPts: Vec2[] = [tangentAt(0)];
   const innerPts: Vec2[] = [];
-  for (let k = 0; k <= m; k++) {
-    const e = at(k);
-    outerPts.push(add(C, scale(e, R)));
-    innerPts.push(add(C, scale(e, rIn)));
-  }
+  for (let k = 0; k <= m; k++) innerPts.push(innerAt(k));
   for (let k = 0; k < m; k++) {
-    const q = [
-      innerPts[k] as Vec2,
-      outerPts[k] as Vec2,
-      outerPts[k + 1] as Vec2,
-      innerPts[k + 1] as Vec2,
-    ];
+    outerPts.push(cornerAt(k), tangentAt(k + 1));
+    const q: Ring = [innerAt(k), tangentAt(k), cornerAt(k), tangentAt(k + 1), innerAt(k + 1)];
     // 反時計回りにそろえる
-    pieces.push(s > 0 ? q : ([q[0], q[3], q[2], q[1]] as Ring));
+    pieces.push(s > 0 ? q : [...q].reverse());
   }
   const outline = [...outerPts, ...[...innerPts].reverse()];
   return { pieces, outline: s > 0 ? outline : outline.reverse() };

@@ -5,7 +5,7 @@
  *   1. 区画どうしが重ならない（共通部分の面積 < 1e-4 ㎡）
  *   2. すべての区画が配置可能領域の内側にある
  *   3. すべての区画が、いずれかの出入口から到達できる（車路のグラフを、テストの中で別にたどる）
- *   4. 区画と車路（主車路・横断車路・コネクタ）、転回スペースが重ならない
+ *   4. 区画と車路（主車路・横断車路・コネクタ）、転回スペース、隅切りが重ならない
  *   5. 車いす使用者用区画の数が必要数以上（足りない案は除外の印が付く）
  */
 
@@ -15,13 +15,21 @@ import { resolveStandards } from '../../src/config/standards';
 import { createSite } from '../../src/domain/project';
 import type { Aisle, CandidateParams, Entrance, Ring, Stall } from '../../src/domain/types';
 import {
-  LocalFrame,
-  areaM2,
   containsConvexRing,
   convexRingsOverlap,
-  intersect,
+  ensureCCW,
+  signedArea,
 } from '../../src/geo/polygon';
-import { EPS_AREA_M2, EPS_GEOM_M, EPS_M, distance, dot, normalize, sub, type Vec2 } from '../../src/geo/vec';
+import {
+  EPS_AREA_M2,
+  EPS_GEOM_M,
+  EPS_M,
+  distance,
+  dot,
+  normalize,
+  sub,
+  type Vec2,
+} from '../../src/geo/vec';
 import { requiredAccessible } from '../../src/layout/accessible';
 import { createEvalContext, evaluateCandidate } from '../../src/layout/evaluate';
 import { buildGraph, type GEdge } from '../../src/layout/graph';
@@ -62,10 +70,33 @@ function box(r: Ring): Box {
 const boxesMeet = (a: Box, b: Box): boolean =>
   a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
 
-/** 2 つの凸多角形の共通部分の面積（clipper） */
-function overlapArea(a: Ring, b: Ring): number {
-  const f = LocalFrame.fromRings([a, b]);
-  return areaM2(intersect(f.ringsToPaths([a]), f.ringsToPaths([b])));
+/**
+ * 多角形 subject と凸多角形 clip（反時計回り）の共通部分の面積。浮動小数点のまま
+ * Sutherland–Hodgman で切り取る（subject が凹でも、切り取った結果の面積は正しい。
+ * 結果が分かれるときにできる往復の辺は面積に寄与しない）。clipper の mm への丸めを避けるため。
+ */
+function overlapArea(subject: Ring, clip: Ring): number {
+  let out: Vec2[] = [...subject];
+  const n = clip.length;
+  for (let i = 0; i < n && out.length > 0; i++) {
+    const a = clip[i] as Vec2;
+    const b = clip[(i + 1) % n] as Vec2;
+    const side = (p: Vec2): number => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+    const input = out;
+    out = [];
+    for (let k = 0; k < input.length; k++) {
+      const p = input[k] as Vec2;
+      const q = input[(k + 1) % input.length] as Vec2;
+      const sp = side(p);
+      const sq = side(q);
+      if (sp >= 0) out.push(p);
+      if (sp >= 0 !== sq >= 0) {
+        const t = sp / (sp - sq);
+        out.push({ x: p.x + t * (q.x - p.x), y: p.y + t * (q.y - p.y) });
+      }
+    }
+  }
+  return Math.abs(signedArea(out));
 }
 
 /** 区画の前辺（車路の帯の縁に乗る辺）の中点の、車路の中心線に沿った位置 */
@@ -123,16 +154,16 @@ describe('完全評価の性質（仕様 10.2）', () => {
               const q = stalls[j] as (typeof stalls)[number];
               if (!boxesMeet(p.b, q.b)) continue;
               if (convexRingsOverlap(p.s.polygon, q.s.polygon, EPS_GEOM_M)) {
-                expect(overlapArea(p.s.polygon, q.s.polygon)).toBeLessThan(EPS_AREA_M2);
+                expect(overlapArea(p.s.polygon, ensureCCW(q.s.polygon))).toBeLessThan(EPS_AREA_M2);
               }
             }
           }
 
           // 2. 配置可能領域の内側
           for (const { s } of stalls) {
-            expect(ctx.buildable.islands.some((is) => containsConvexRing(is, s.polygon, EPS_M))).toBe(
-              true,
-            );
+            expect(
+              ctx.buildable.islands.some((is) => containsConvexRing(is, s.polygon, EPS_M)),
+            ).toBe(true);
           }
 
           // 4. 区画と車路・コネクタ・転回スペースが重ならない
@@ -144,8 +175,17 @@ describe('完全評価の性質（仕様 10.2）', () => {
             for (const o of obstacles) {
               if (!boxesMeet(b, o.b)) continue;
               if (convexRingsOverlap(s.polygon, o.x, EPS_GEOM_M)) {
-                expect(overlapArea(s.polygon, o.x)).toBeLessThan(EPS_AREA_M2);
+                expect(overlapArea(o.x, ensureCCW(s.polygon))).toBeLessThan(EPS_AREA_M2);
               }
+            }
+          }
+
+          // 隅切り（回転の扇形。凹の多角形なので clipper で面積を測る）
+          const cuts = r.cornerCuts.map((x) => ({ x, b: box(x) }));
+          for (const { s, b } of stalls) {
+            for (const c of cuts) {
+              if (!boxesMeet(b, c.b)) continue;
+              expect(overlapArea(c.x, ensureCCW(s.polygon))).toBeLessThan(EPS_AREA_M2);
             }
           }
 
@@ -192,7 +232,8 @@ describe('完全評価の性質（仕様 10.2）', () => {
               expect(sv).not.toBeNull();
               if (sv === null) continue;
               const edges = g.edges.filter(
-                (e) => e.aisleId === aisle.id && e.s0 - 1e-6 <= sv + 1e-3 && sv - 1e-3 <= e.s1 + 1e-6,
+                (e) =>
+                  e.aisleId === aisle.id && e.s0 - 1e-6 <= sv + 1e-3 && sv - 1e-3 <= e.s1 + 1e-6,
               );
               // 区画の前辺の中点が乗る区間に、入口から（向きを守って）入れる
               const ok = edges.some((e) => {
