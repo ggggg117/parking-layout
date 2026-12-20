@@ -183,6 +183,8 @@ interface Attempt {
   cornerCuts: Ring[];
   deadEndCount: number;
   oneWayFail: boolean;
+  /** つながっている島の主車路のうち、一方通行のために通れない長さ [m]（切れ端を除く） */
+  unservedM: number;
   warnings: Warning[];
   rejected: number;
   accessibleShortfall: { need: number; have: number } | null;
@@ -272,11 +274,47 @@ function attempt(ctx: EvalContext, params: CandidateParams, firstDir: 1 | -1): A
   // 3. 通れる区間と一方通行の確認
   const ranges = usableRanges(g, an);
   const reached = reachedIslands();
+  // 向きを無視して出入口からつながっている島（一方通行のために通れない島も含む）
+  const connected = new Set<number>(reached);
+  {
+    const seen = g.nodes.map((nd) => nd.entrance);
+    const queue = seen.flatMap((v, i) => (v ? [i] : []));
+    while (queue.length > 0) {
+      const u = queue.pop() as number;
+      for (const ei of g.adj[u] ?? []) {
+        const e = g.edges[ei] as GEdge;
+        const isl = islandOf.get(e.aisleId);
+        if (isl !== undefined) connected.add(isl);
+        const v = e.a === u ? e.b : e.a;
+        if (!seen[v]) {
+          seen[v] = true;
+          queue.push(v);
+        }
+      }
+    }
+  }
+  // 一方通行で通れない主車路：つながっている島の主車路ごとに、通れる長さ（切れ端を除く）を測る
   let oneWayFail = false;
+  let unservedM = 0;
   if (params.stallAngleDeg !== 90 && hasEntrances) {
-    for (const i of reached) {
+    const served = new Map<string, number>();
+    const total = new Map<string, number>();
+    g.edges.forEach((e, i) => {
+      if (e.kind !== 'main' || an.stub[i]) return;
+      const isl = islandOf.get(e.aisleId);
+      if (isl === undefined || !connected.has(isl)) return;
+      total.set(e.aisleId, (total.get(e.aisleId) ?? 0) + e.len);
+      if (an.usable[i]) served.set(e.aisleId, (served.get(e.aisleId) ?? 0) + e.len);
+    });
+    // 成立の条件（M0 設計レビュー 5.7・Q11）：出入口からつながる島のすべての主車路に、
+    // 入口から入って出口へ抜けられる区間（切れ端を除く）がある
+    for (const i of connected) {
       for (const a of (frames[i] as IslandFrame).aisles) {
-        if (a.kind === 'main' && (ranges.get(a.key)?.length ?? 0) === 0) oneWayFail = true;
+        if (a.kind !== 'main') continue;
+        const t = total.get(a.key) ?? 0;
+        const sv = served.get(a.key) ?? 0;
+        if (sv <= EPS_M) oneWayFail = true;
+        unservedM += Math.max(0, t - sv);
       }
     }
   }
@@ -342,7 +380,7 @@ function attempt(ctx: EvalContext, params: CandidateParams, firstDir: 1 | -1): A
       });
     }
     frames.forEach((f, i) => {
-      if (f.aisles.length > 0 && !reached.has(i)) {
+      if (f.aisles.length > 0 && !connected.has(i)) {
         warnings.push({
           code: 'ISLAND_UNREACHABLE',
           severity: 'warn',
@@ -558,6 +596,7 @@ function attempt(ctx: EvalContext, params: CandidateParams, firstDir: 1 | -1): A
     cornerCuts,
     deadEndCount: deadEnds.length,
     oneWayFail,
+    unservedM,
     warnings,
     rejected,
     accessibleShortfall: shortfall,
@@ -611,13 +650,15 @@ export function evaluateCandidate(ctx: EvalContext, params: CandidateParams): Ev
   const { std, input } = ctx;
   let att = attempt(ctx, params, 1);
   let oneWayUnsolvable = false;
-  if (att.oneWayFail) {
+  // 通れない主車路が残るときは、一方通行の向きを反転した案も作り、良いほうを採る
+  if (att.oneWayFail || att.unservedM > EPS_M) {
     const alt = attempt(ctx, params, -1);
     const count = (a: Attempt): number => a.rowCache.flat(2).length;
-    if (!alt.oneWayFail) att = alt;
-    else {
+    if (att.oneWayFail && alt.oneWayFail) {
       oneWayUnsolvable = true;
       if (count(alt) > count(att)) att = alt;
+    } else if (att.oneWayFail || (!alt.oneWayFail && count(alt) > count(att))) {
+      att = alt;
     }
   }
 

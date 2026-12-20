@@ -39,6 +39,18 @@ export function checkInputs(
       severity: 'info',
       message: '出入口がありません。道路に接する辺に出入口を置いてください。',
     });
+  } else {
+    const canEnter = project.entrances.some((e) => e.kind !== 'out');
+    const canExit = project.entrances.some((e) => e.kind !== 'in');
+    if (!canEnter || !canExit) {
+      out.push({
+        code: 'ENTRANCE_DIRECTION_MISSING',
+        severity: 'warn',
+        message: canEnter
+          ? '出口として使える出入口がありません（すべて「入口のみ」）。配置の計算では、すべての出入口を入口と出口の両方に使えるものとみなしています。'
+          : '入口として使える出入口がありません（すべて「出口のみ」）。配置の計算では、すべての出入口を入口と出口の両方に使えるものとみなしています。',
+      });
+    }
   }
 
   const corners = roadCornerVertices(

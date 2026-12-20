@@ -132,13 +132,14 @@ export function routeEntrance(
     const res = shortestPath(dom, [{ a: p1, b: p1 }], targets);
     if (!res) continue;
     const e = info.entrance;
-    const oneWay = e.kind !== 'both';
+    // 向きは entranceInfos の entry / exit に従う（入口・出口の片方しかないときは両面通行）
+    const oneWay = !(info.entry && info.exit);
     return {
       id: `cn-${e.id}`,
       path: [p, ...res.path],
       widthM: w,
       oneWay,
-      ...(oneWay ? { direction: e.kind === 'in' ? 1 : -1 } : {}),
+      ...(oneWay ? { direction: info.entry ? 1 : -1 } : {}),
       entranceId: e.id,
       narrowed: w < std.connectorWidthM - EPS_M,
     };
