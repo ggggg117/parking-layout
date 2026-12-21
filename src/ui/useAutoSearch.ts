@@ -16,6 +16,7 @@ import { useResultStore } from '../store/resultStore';
 import { currentStandards, useBuildable, useStandards } from './derived';
 import { computeBuildable, type Buildable } from '../layout/buildable';
 import { hasEdits } from '../domain/project';
+import { checkForUpdateNow } from './useUpdateCheck';
 
 let client: SearchClient | null = null;
 
@@ -78,6 +79,8 @@ export function runSearchNow(): void {
       if (e instanceof WorkerFailure) {
         // Worker は終了させてあり、次の探索で作り直す（DECISIONS S-1）
         useResultStore.getState().fail(`${e.message}。「再計算」で、もう一度試せます。`);
+        // 古い版のまま開いていて、公開し直しで Worker のファイルが消えた場合は、新しい版を知らせる（U-1）
+        void checkForUpdateNow();
         return;
       }
       useResultStore.getState().fail(e instanceof Error ? e.message : String(e));

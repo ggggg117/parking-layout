@@ -678,3 +678,24 @@ table.grid.form th.changed {
   cursor: grab;
   box-shadow: 0 1px 3px rgb(0 0 0 / 40%);
 }
+
+/* 新しい版の知らせ（DECISIONS U-1） */
+.update-banner {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 6px 12px;
+  font-size: 13px;
+  background: #e7f5ff;
+  border-bottom: 1px solid #74c0fc;
+  color: #0b3d63;
+}
+
+.update-banner-note {
+  display: block;
+  font-size: 12px;
+  color: #33597a;
+}

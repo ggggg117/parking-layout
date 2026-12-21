@@ -26,4 +26,11 @@ export const UI = {
   angleLabelCharPx: 6.5,
   angleLabelPadPx: 10,
   angleLabelHeightPx: 17,
+  /**
+   * 新しい版が公開されたかを確かめる間隔 [ms]。開いたとき・画面に戻ったとき・探索の Worker が
+   * 失敗したときにも確かめる（DECISIONS U-1）
+   */
+  updateCheckIntervalMs: 5 * 60_000,
+  /** 画面に戻ったときの確認は、前の確認からこの時間がたってから [ms] */
+  updateCheckMinGapMs: 60_000,
 } as const;
