@@ -4,12 +4,23 @@
 
 import type { Standards } from '../config/standards';
 import type { CandidateParams } from '../domain/types';
-import { createEvalContext, evaluateCandidate, fastCount, type EvalContext } from './evaluate';
+import {
+  boundCount,
+  createEvalContext,
+  evaluateCandidate,
+  fastCount,
+  type EvalContext,
+} from './evaluate';
 import type { LayoutInput } from './pipeline';
 import type { Evaluator, FullEval } from './search';
 
 export function evaluateFastBatch(ctx: EvalContext, batch: readonly CandidateParams[]): number[] {
   return batch.map((p) => fastCount(ctx, p));
+}
+
+/** 完全評価の台数の上限（探索の枝刈り。DECISIONS M5-Q2-2） */
+export function evaluateBoundBatch(ctx: EvalContext, batch: readonly CandidateParams[]): number[] {
+  return batch.map((p) => boundCount(ctx, p));
 }
 
 export function evaluateFullBatch(ctx: EvalContext, batch: readonly CandidateParams[]): FullEval[] {
@@ -31,6 +42,7 @@ export function localEvaluator(
     ctx,
     evaluator: {
       fast: (b) => Promise.resolve(evaluateFastBatch(ctx, b)),
+      bound: (b) => Promise.resolve(evaluateBoundBatch(ctx, b)),
       full: (b) => Promise.resolve(evaluateFullBatch(ctx, b)),
     },
   };

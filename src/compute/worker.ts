@@ -10,7 +10,7 @@ import type { ScoringWeights } from '../config/scoring';
 import type { Standards } from '../config/standards';
 import type { CandidateParams } from '../domain/types';
 import { createEvalContext, type EvalContext } from '../layout/evaluate';
-import { evaluateFastBatch, evaluateFullBatch } from '../layout/localEvaluator';
+import { evaluateBoundBatch, evaluateFastBatch, evaluateFullBatch } from '../layout/localEvaluator';
 import type { LayoutInput } from '../layout/pipeline';
 import type { FullEval } from '../layout/search';
 
@@ -27,6 +27,9 @@ const api = {
   },
   fast(id: number, batch: CandidateParams[]): number[] {
     return evaluateFastBatch(contextFor(id), batch);
+  },
+  bound(id: number, batch: CandidateParams[]): number[] {
+    return evaluateBoundBatch(contextFor(id), batch);
   },
   full(id: number, batch: CandidateParams[]): FullEval[] {
     return evaluateFullBatch(contextFor(id), batch);

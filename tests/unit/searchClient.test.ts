@@ -10,7 +10,11 @@ import type { CandidateParams, StallAngle } from '../../src/domain/types';
 import { SCORING } from '../../src/config/scoring';
 import { SearchClient, workerCount, type WorkerHandle } from '../../src/compute/searchClient';
 import { createEvalContext, type EvalContext } from '../../src/layout/evaluate';
-import { evaluateFastBatch, evaluateFullBatch } from '../../src/layout/localEvaluator';
+import {
+  evaluateBoundBatch,
+  evaluateFastBatch,
+  evaluateFullBatch,
+} from '../../src/layout/localEvaluator';
 import type { LayoutInput } from '../../src/layout/pipeline';
 import { SearchAborted, runSearch } from '../../src/layout/search';
 import { localEvaluator } from '../../src/layout/localEvaluator';
@@ -69,6 +73,7 @@ function fakeConnect(log: FakeLog, delayMs = 0): () => WorkerHandle {
           job = { id, ctx: createEvalContext(input, s, w) };
         }),
       fast: (id, b: CandidateParams[]) => call(() => evaluateFastBatch(ctxFor(id), b)),
+      bound: (id, b: CandidateParams[]) => call(() => evaluateBoundBatch(ctxFor(id), b)),
       full: (id, b: CandidateParams[]) => call(() => evaluateFullBatch(ctxFor(id), b)),
       terminate: () => {
         dead = true;

@@ -27,6 +27,8 @@ import {
 export interface WorkerHandle {
   init(id: number, input: LayoutInput, std: Standards, weights: ScoringWeights): Promise<void>;
   fast(id: number, batch: CandidateParams[]): Promise<number[]>;
+  /** 完全評価の台数の上限（探索の枝刈り。DECISIONS M5-Q2-2） */
+  bound(id: number, batch: CandidateParams[]): Promise<number[]>;
   full(id: number, batch: CandidateParams[]): Promise<FullEval[]>;
   terminate(): void;
 }
@@ -98,6 +100,7 @@ export class SearchClient {
     };
     const ev: Evaluator = {
       fast: (b) => withSlot((h) => h.fast(id, b)),
+      bound: (b) => withSlot((h) => h.bound(id, b)),
       full: (b) => withSlot((h) => h.full(id, b)),
     };
     try {

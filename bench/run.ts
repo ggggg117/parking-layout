@@ -60,7 +60,7 @@ class Pool {
     return new Promise((res) => this.waiting.push(res));
   }
 
-  async call<T>(kind: 'fast' | 'full', batch: CandidateParams[]): Promise<T> {
+  async call<T>(kind: 'fast' | 'bound' | 'full', batch: CandidateParams[]): Promise<T> {
     const w = await this.acquire();
     const id = this.seq++;
     return new Promise<T>((res) => {
@@ -72,6 +72,7 @@ class Pool {
   evaluator(): Evaluator {
     return {
       fast: (b) => this.call<number[]>('fast', b),
+      bound: (b) => this.call<number[]>('bound', b),
       full: (b) => this.call<FullEval[]>('full', b),
     };
   }
