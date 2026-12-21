@@ -22,6 +22,7 @@ import {
 } from '../domain/project';
 import type {
   Building,
+  BuildingShape,
   Entrance,
   Exclusion,
   PlaneZone,
@@ -137,6 +138,22 @@ function withVertex(outer: Ring, i: number, v: Vec2): Ring {
 
 function copyRing(r: Ring): Ring {
   return r.map((v) => ({ x: v.x, y: v.y }));
+}
+
+function copyShape(shape: BuildingShape): BuildingShape {
+  return shape.kind === 'rect'
+    ? { ...shape }
+    : { kind: 'polygon', outline: copyRing(shape.outline) };
+}
+
+function copyBuilding(b: Building): Building {
+  return {
+    ...b,
+    center: { ...b.center },
+    shape: copyShape(b.shape),
+    entrance: { ...b.entrance },
+    walkwayM: { ...b.walkwayM },
+  };
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -431,9 +448,7 @@ export const useProjectStore = create<ProjectState>()(
 
       setBuilding: (b) =>
         set((s) => {
-          s.project.building = b
-            ? { ...b, center: { ...b.center }, walkwayM: { ...b.walkwayM } }
-            : null;
+          s.project.building = b ? copyBuilding(b) : null;
         }),
 
       updateBuilding: (patch) =>
@@ -443,6 +458,8 @@ export const useProjectStore = create<ProjectState>()(
           Object.assign(b, patch);
           if (patch.center) b.center = { ...patch.center };
           if (patch.walkwayM) b.walkwayM = { ...patch.walkwayM };
+          if (patch.entrance) b.entrance = { ...patch.entrance };
+          if (patch.shape) b.shape = copyShape(patch.shape);
         }),
 
       addEntrance: (e) =>

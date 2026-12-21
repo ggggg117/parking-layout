@@ -3,6 +3,7 @@
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
+import { createRectBuilding } from '../../src/domain/building';
 import { cleanRing, ringFromLegs, siteMetrics } from '../../src/geo/siteMetrics';
 import { signedArea } from '../../src/geo/polygon';
 import { distance, type Vec2 } from '../../src/geo/vec';
@@ -222,9 +223,11 @@ describe('ストアでの敷地の編集', () => {
   it('建物の変更と、セットバック・有料の設定', () => {
     st().setSiteOuter(rect(30, 50), 9, 'api');
     st().setBuilding(building());
-    st().updateBuilding({ widthM: 20, rotationDeg: 45 });
-    expect(st().project.building?.widthM).toBe(20);
-    expect(st().project.building?.depthM).toBe(18);
+    st().updateBuilding({ shape: { kind: 'rect', widthM: 20, depthM: 18 }, rotationDeg: 45 });
+    expect(st().project.building?.shape).toEqual({ kind: 'rect', widthM: 20, depthM: 18 });
+    expect(st().project.building?.rotationDeg).toBe(45);
+    st().updateBuilding({ entrance: { edgeIndex: 1, t: 0.25 } });
+    expect(st().project.building?.entrance).toEqual({ edgeIndex: 1, t: 0.25 });
     st().setSetback(1.5);
     expect(st().project.site?.setbackM).toBe(1.5);
     st().setSetback(-1);
@@ -264,14 +267,13 @@ describe('ストアでの敷地の編集', () => {
 });
 
 function building(): Building {
-  return {
+  return createRectBuilding({
     center: { x: ORIGIN.x + 15, y: ORIGIN.y + 25 },
     widthM: 13,
     depthM: 18,
     rotationDeg: 0,
-    entranceSide: 'front',
     walkwayM: { front: 1.5, back: 1.5, left: 1.5, right: 1.5 },
-  };
+  });
 }
 
 function entrance(id: string, edgeIndex: number, t: number): Entrance {

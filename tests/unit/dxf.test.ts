@@ -212,4 +212,62 @@ describe('DXF の出力', () => {
     expect(readableAngleDeg(o, { x: 0, y: -1 })).toBeCloseTo(90, 12);
     expect(readableAngleDeg(o, { x: -1, y: -1 })).toBeCloseTo(45, 12);
   });
+
+  it('建物の入口の印（入口の点の円と、外へ出す線）を BUILDING に描く', () => {
+    expect(onLayer('BUILDING', 'CIRCLE')).toHaveLength(1);
+    expect(onLayer('BUILDING', 'LINE')).toHaveLength(1);
+    const c = onLayer('BUILDING', 'CIRCLE')[0];
+    if (!c || !data.buildingEntrance) throw new Error('entrance');
+    const num = (code: number): number => Number(c.codes.find(([k]) => k === code)?.[1]);
+    expect(num(10)).toBeCloseTo(data.buildingEntrance.point.x, 9);
+    expect(num(20)).toBeCloseTo(data.buildingEntrance.point.y, 9);
+    expect(num(40)).toBeCloseTo(DXF_STYLE.buildingEntranceRadiusM, 9);
+  });
+
+  it('L 字の建物は、外形の 6 つの頂点がそのまま BUILDING の閉じた線になる（M7-1）', () => {
+    const outline = [
+      { x: -9, y: -6.5 },
+      { x: 9, y: -6.5 },
+      { x: 9, y: 0 },
+      { x: 0, y: 0 },
+      { x: 0, y: 6.5 },
+      { x: -9, y: 6.5 },
+    ];
+    const lb = {
+      ...(fx.input.building as NonNullable<typeof fx.input.building>),
+      shape: { kind: 'polygon' as const, outline },
+      entrance: { edgeIndex: 0, t: 0.5 },
+    };
+    const linput = { ...fx.input, building: lb };
+    const lplan = evaluateCandidate(createEvalContext(linput, STANDARDS), {
+      axisDeg: 0,
+      offsetM: 0,
+      stallAngleDeg: 90,
+      crossAisleMode: 'none',
+    }).result;
+    const ldata = drawingData(linput, lplan);
+    const lents = entities(buildDxf(ldata, { planLabel: 'L', createdAt: '2026-12-21T00:00:00Z' }));
+    const polys = lents.filter((e) => e.layer === 'BUILDING' && e.type === 'LWPOLYLINE');
+    expect(polys).toHaveLength(1);
+    const xs = (polys[0]?.codes ?? []).filter(([k]) => k === 10).map(([, v]) => Number(v));
+    const ys = (polys[0]?.codes ?? []).filter(([k]) => k === 20).map(([, v]) => Number(v));
+    expect(xs).toHaveLength(6);
+    const c = lb.center;
+    // 回転角は固定ケースのまま（180°）：ローカル (x, y) → (−x, −y)
+    const r = (lb.rotationDeg * Math.PI) / 180;
+    outline.forEach((p, i) => {
+      const wx = c.x + p.x * Math.cos(r) - p.y * Math.sin(r);
+      const wy = c.y + p.x * Math.sin(r) + p.y * Math.cos(r);
+      expect(Math.abs((xs[i] ?? Number.NaN) - wx)).toBeLessThan(1e-3);
+      expect(Math.abs((ys[i] ?? Number.NaN) - wy)).toBeLessThan(1e-3);
+    });
+    // 辺の長さ（18・6.5・9・6.5・9・13）が 1mm 以内で一致する
+    const lens = xs.map((x, i) => {
+      const j = (i + 1) % xs.length;
+      return Math.hypot((xs[j] as number) - x, (ys[j] as number) - (ys[i] as number));
+    });
+    [18, 6.5, 9, 6.5, 9, 13].forEach((len, i) =>
+      expect(Math.abs((lens[i] ?? 0) - len)).toBeLessThan(1e-3),
+    );
+  });
 });

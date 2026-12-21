@@ -9,7 +9,7 @@ import type { Building, Entrance, Ring } from '../../src/domain/types';
 import {
   buildingEntrancePoint,
   buildingRing,
-  buildingSideMidpoint,
+  createRectBuilding,
   defaultBuildingPlacement,
   reprojectBuilding,
   rotationFacing,
@@ -44,12 +44,13 @@ function rect(x: number, y: number, w: number, h: number): Ring {
 
 function bld(patch: Partial<Building> = {}): Building {
   return {
-    center: { x: 0, y: 0 },
-    widthM: 13,
-    depthM: 18,
-    rotationDeg: 0,
-    entranceSide: 'front',
-    walkwayM: { front: 1.5, back: 1.5, left: 1.5, right: 1.5 },
+    ...createRectBuilding({
+      center: { x: 0, y: 0 },
+      widthM: 13,
+      depthM: 18,
+      rotationDeg: 0,
+      walkwayM: { front: 1.5, back: 1.5, left: 1.5, right: 1.5 },
+    }),
     ...patch,
   };
 }
@@ -71,19 +72,36 @@ describe('建物の幾何', () => {
     expectVec(r[2], { x: 6.5, y: 9 });
   });
 
-  it('正面は +y、右は +x（回転 0°）。入口は正面の辺の中点', () => {
+  it('入口は既定で辺 2（+y）の中点。辺を替えると、その辺の上の点', () => {
     const b = bld({ center: { x: 10, y: 20 } });
-    expectVec(buildingSideMidpoint(b, 'front'), { x: 10, y: 29 });
-    expectVec(buildingSideMidpoint(b, 'back'), { x: 10, y: 11 });
-    expectVec(buildingSideMidpoint(b, 'right'), { x: 16.5, y: 20 });
-    expectVec(buildingSideMidpoint(b, 'left'), { x: 3.5, y: 20 });
     expectVec(buildingEntrancePoint(b), { x: 10, y: 29 });
+    expectVec(buildingEntrancePoint({ ...b, entrance: { edgeIndex: 0, t: 0.5 } }), {
+      x: 10,
+      y: 11,
+    });
+    expectVec(buildingEntrancePoint({ ...b, entrance: { edgeIndex: 1, t: 0.5 } }), {
+      x: 16.5,
+      y: 20,
+    });
+    expectVec(buildingEntrancePoint({ ...b, entrance: { edgeIndex: 3, t: 0.5 } }), {
+      x: 3.5,
+      y: 20,
+    });
+    // t は辺の始点が 0：辺 2 は (6.5, 9) → (−6.5, 9)
+    expectVec(buildingEntrancePoint({ ...b, entrance: { edgeIndex: 2, t: 0.25 } }), {
+      x: 13.25,
+      y: 29,
+    });
   });
 
   it('90° 回転すると、正面は西（−x）を向く', () => {
     const b = bld({ rotationDeg: 90 });
     expectVec(buildingEntrancePoint(b), { x: -9, y: 0 }, 1e-9);
-    expectVec(buildingEntrancePoint({ ...b, entranceSide: 'right' }), { x: 0, y: 6.5 }, 1e-9);
+    expectVec(
+      buildingEntrancePoint({ ...b, entrance: { edgeIndex: 1, t: 0.5 } }),
+      { x: 0, y: 6.5 },
+      1e-9,
+    );
   });
 
   it('正面を指定の向きに向ける回転角', () => {
@@ -95,23 +113,26 @@ describe('建物の幾何', () => {
 
   it('新しく置く建物は敷地の重心で、正面をいちばん長い道路の辺の外側に向ける', () => {
     const ring = rect(0, 0, 30, 50); // 辺 0 = 南（30m）、辺 1 = 東（50m）、辺 3 = 西（50m）
+    const rot = (r: Ring, edges: number[]): number | null => {
+      const f = defaultBuildingPlacement(r, edges).facing;
+      return f ? rotationFacing(f) : null;
+    };
     const none = defaultBuildingPlacement(ring, []);
     expectVec(none.center, { x: 15, y: 25 });
-    expect(none.rotationDeg).toBeCloseTo(0, 9);
+    expect(none.facing).toBeNull();
     // 南の辺だけ：正面は南（180°）
-    expect(defaultBuildingPlacement(ring, [0]).rotationDeg).toBeCloseTo(180, 9);
+    expect(rot(ring, [0])).toBeCloseTo(180, 9);
     // 南と東：長い東の辺へ（正面が東 = 270°）
-    expect(defaultBuildingPlacement(ring, [0, 1]).rotationDeg).toBeCloseTo(270, 9);
+    expect(rot(ring, [0, 1])).toBeCloseTo(270, 9);
     // 北の辺：正面は北（0°）。存在しない辺は無視する
-    expect(defaultBuildingPlacement(ring, [2, 9]).rotationDeg).toBeCloseTo(0, 9);
+    expect(rot(ring, [2, 9])).toBeCloseTo(0, 9);
     // 斜めの辺：外向きの法線に向ける
     const tri: Ring = [
       { x: 0, y: 0 },
       { x: 40, y: 0 },
       { x: 0, y: 40 },
     ];
-    const r = defaultBuildingPlacement(tri, [1]).rotationDeg;
-    expect(r).toBeCloseTo(315, 9); // 正面が北東（外向きの法線 (1,1)/√2）
+    expect(rot(tri, [1])).toBeCloseTo(315, 9); // 正面が北東（外向きの法線 (1,1)/√2）
   });
 
   it('系を変えて戻すと、中心と回転角が元に戻る', () => {
@@ -124,7 +145,7 @@ describe('建物の幾何', () => {
     const back = reprojectBuilding(there, 8, 9);
     expect(distance(back.center, c)).toBeLessThan(0.001);
     expect(back.rotationDeg).toBeCloseTo(33, 6);
-    expect(back.widthM).toBe(13);
+    expect(back.shape).toEqual({ kind: 'rect', widthM: 13, depthM: 18 });
   });
 });
 

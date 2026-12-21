@@ -20,7 +20,7 @@ import { aisleArrows } from '../layout/drawing';
 import { aisleRects } from '../layout/metrics';
 import { ringCentroid, signedArea } from '../geo/polygon';
 import { distance, normalize, sub, type Vec2 } from '../geo/vec';
-import { buildingRing } from '../domain/building';
+import { buildingEntranceNormal, buildingEntrancePoint, buildingRing } from '../domain/building';
 
 export interface DrawingStall {
   ring: Ring;
@@ -50,6 +50,8 @@ export interface DrawingData {
   site: Ring;
   edges: DrawingEdge[];
   building: Ring | null;
+  /** 建物の入口の点と、入口の辺の外向きの法線（印を描く） */
+  buildingEntrance: { point: Vec2; normal: Vec2 } | null;
   exclusions: Ring[];
   entrances: DrawingEntrance[];
   stalls: DrawingStall[];
@@ -92,6 +94,12 @@ export function drawingData(input: DrawingInput, plan: LayoutResult): DrawingDat
     site: ring,
     edges,
     building: input.building ? buildingRing(input.building) : null,
+    buildingEntrance: input.building
+      ? {
+          point: buildingEntrancePoint(input.building),
+          normal: buildingEntranceNormal(input.building),
+        }
+      : null,
     exclusions: input.exclusions.map((e) => e.polygon),
     entrances: input.entrances.flatMap((e, i) => {
       const g = entranceGeometry(ring, e);

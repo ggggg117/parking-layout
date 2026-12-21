@@ -18,8 +18,10 @@ import {
   type Project,
   type Settings,
 } from '../domain/project';
+import { buildingFromV1, type BuildingV1 } from '../domain/building';
 import type {
   Building,
+  BuildingShape,
   BuildingSide,
   Entrance,
   Exclusion,
@@ -31,6 +33,7 @@ import type {
   StallAngle,
   StallKind,
 } from '../domain/types';
+import { isSimpleRing, signedArea } from '../geo/polygon';
 import { isPlaneZone } from '../geo/projection';
 import type { Vec2 } from '../geo/vec';
 
@@ -149,21 +152,70 @@ function site(v: unknown, path: string): Site {
   };
 }
 
+function walkway(v: unknown, path: string): Building['walkwayM'] {
+  const w = rec(v, path);
+  return {
+    front: num(w.front, `${path}.front`),
+    back: num(w.back, `${path}.back`),
+    left: num(w.left, `${path}.left`),
+    right: num(w.right, `${path}.right`),
+  };
+}
+
+function positive(v: unknown, path: string): number {
+  const n = num(v, path);
+  if (!(n > 0)) bad(path, '正の数ではありません');
+  return n;
+}
+
+const SHAPE_KINDS: ReadonlyArray<BuildingShape['kind']> = ['rect', 'polygon'];
+
+function shape(v: unknown, path: string): BuildingShape {
+  const r = rec(v, path);
+  const kind = oneOf(r.kind, SHAPE_KINDS, `${path}.kind`);
+  if (kind === 'rect') {
+    return {
+      kind,
+      widthM: positive(r.widthM, `${path}.widthM`),
+      depthM: positive(r.depthM, `${path}.depthM`),
+    };
+  }
+  const outline = ring(r.outline, `${path}.outline`);
+  if (!(signedArea(outline) > 0)) bad(`${path}.outline`, '反時計回りの多角形ではありません');
+  if (!isSimpleRing(outline)) bad(`${path}.outline`, '辺が交わっています');
+  return { kind, outline };
+}
+
 function building(v: unknown, path: string): Building {
   const r = rec(v, path);
-  const w = rec(r.walkwayM, `${path}.walkwayM`);
+  const sh = shape(r.shape, `${path}.shape`);
+  const edges = sh.kind === 'rect' ? 4 : sh.outline.length;
+  const e = rec(r.entrance, `${path}.entrance`);
+  const edgeIndex = int(e.edgeIndex, `${path}.entrance.edgeIndex`);
+  if (edgeIndex < 0 || edgeIndex >= edges) {
+    bad(`${path}.entrance.edgeIndex`, `外形の辺の番号（0〜${edges - 1}）ではありません`);
+  }
+  const t = num(e.t, `${path}.entrance.t`);
+  if (t < 0 || t > 1) bad(`${path}.entrance.t`, '0〜1 ではありません');
+  return {
+    center: vec2(r.center, `${path}.center`),
+    rotationDeg: num(r.rotationDeg, `${path}.rotationDeg`),
+    shape: sh,
+    entrance: { edgeIndex, t },
+    walkwayM: walkway(r.walkwayM, `${path}.walkwayM`),
+  };
+}
+
+/** 版 1 の建物（長方形・入口の面） */
+function buildingV1(v: unknown, path: string): BuildingV1 {
+  const r = rec(v, path);
   return {
     center: vec2(r.center, `${path}.center`),
     widthM: num(r.widthM, `${path}.widthM`),
     depthM: num(r.depthM, `${path}.depthM`),
     rotationDeg: num(r.rotationDeg, `${path}.rotationDeg`),
     entranceSide: oneOf(r.entranceSide, SIDES, `${path}.entranceSide`),
-    walkwayM: {
-      front: num(w.front, `${path}.walkwayM.front`),
-      back: num(w.back, `${path}.walkwayM.back`),
-      left: num(w.left, `${path}.walkwayM.left`),
-      right: num(w.right, `${path}.walkwayM.right`),
-    },
+    walkwayM: walkway(r.walkwayM, `${path}.walkwayM`),
   };
 }
 
@@ -270,8 +322,21 @@ function project(v: unknown, path: string): Project {
 }
 
 /**
- * スキーマのバージョンごとの移行。いまは版 1 だけなので、そのまま返す。
- * 版を上げたら、ここに「版 n → n+1」の変換を足す（domain/project.ts の SCHEMA_VERSION）
+ * 版 1 → 2：建物を「中心・回転・外形・入口（辺と位置）」にする（DECISIONS M7-C）。
+ * 長方形の形・入口・歩行帯の幅は変えない（入口のある面が正面になるので、歩行帯の値を移す）
+ */
+function migrateV1ToV2(raw: Rec): Rec {
+  const p = rec(raw.project, 'project');
+  const b =
+    p.building === null || p.building === undefined
+      ? null
+      : buildingFromV1(buildingV1(p.building, 'project.building'));
+  return { ...raw, schemaVersion: 2, project: { ...p, schemaVersion: 2, building: b } };
+}
+
+/**
+ * スキーマのバージョンごとの移行。版を上げたら、ここに「版 n → n+1」の変換を足す
+ * （domain/project.ts の SCHEMA_VERSION）
  */
 export function migrate(raw: Rec): Rec {
   const v = raw.schemaVersion;
@@ -283,7 +348,9 @@ export function migrate(raw: Rec): Rec {
       `このファイルは新しい版（スキーマ ${v}）で保存されています。この画面はスキーマ ${SCHEMA_VERSION} まで読み込めます`,
     );
   }
-  return raw;
+  let out = raw;
+  if (out.schemaVersion === 1) out = migrateV1ToV2(out);
+  return out;
 }
 
 /** ファイルの中身（JSON の文字列）から、プロジェクトを取り出す */

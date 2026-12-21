@@ -4,7 +4,10 @@
 
 import { describe, expect, it } from 'vitest';
 import { STANDARDS } from '../../src/config/standards';
+import { buildingFromV1, walkwayRing } from '../../src/domain/building';
 import { SCHEMA_VERSION, createEmptyProject, type Project } from '../../src/domain/project';
+import type { Building } from '../../src/domain/types';
+import { distance, rotate } from '../../src/geo/vec';
 import { createEvalContext, evaluateCandidate } from '../../src/layout/evaluate';
 import {
   PROJECT_FILE_FORMAT,
@@ -106,7 +109,7 @@ describe('プロジェクトの保存と読み込み', () => {
     expect(() => parseProjectFile(JSON.stringify(j2))).toThrow(/project\.entrances\[0\]\.kind/);
   });
 
-  it('版 1 のうち、あとから足した項目がない古いファイルは既定値で補う', () => {
+  it('あとから足した項目がない古いファイルは既定値で補う', () => {
     const p = fullProject();
     const json = JSON.parse(serializeProject(p, null, new Date())) as {
       project: { settings: Record<string, unknown>; edits: Record<string, unknown> };
@@ -119,5 +122,92 @@ describe('プロジェクトの保存と読み込み', () => {
     expect(back.settings.pdfScale).toBe(200);
     // ロックがあるのに lockBasis がなければ null（探索は固定しない）
     expect(back.edits.lockBasis).toBeNull();
+  });
+
+  it('版 1 のファイル（長方形・入口の面）は、形を変えずに版 2 の建物にする（DECISIONS M7-C）', () => {
+    const p = fullProject();
+    const v1Building = {
+      center: { x: 1015, y: 2025 },
+      widthM: 18,
+      depthM: 13,
+      rotationDeg: 33,
+      entranceSide: 'left',
+      walkwayM: { front: 2, back: 1, left: 0.5, right: 1.5 },
+    };
+    const json = JSON.parse(serializeProject(p, null, new Date())) as Record<string, unknown> & {
+      project: Record<string, unknown>;
+    };
+    json.schemaVersion = 1;
+    json.project.schemaVersion = 1;
+    json.project.building = v1Building;
+    const back = parseProjectFile(JSON.stringify(json)).project;
+    expect(back.schemaVersion).toBe(SCHEMA_VERSION);
+    const b = back.building as Building;
+    expect(b).toEqual(buildingFromV1({ ...v1Building, entranceSide: 'left' }));
+    // 入口は左の面（辺 3）の中点、正面の歩行帯は版 1 の左の幅
+    expect(b.entrance).toEqual({ edgeIndex: 3, t: 0.5 });
+    expect(b.walkwayM).toEqual({ front: 0.5, left: 1, back: 1.5, right: 2 });
+    // 建物＋歩行帯の外形は、版 1 の「正面 = +y」の決め方で作ったものと同じ
+    const hw = 9;
+    const hd = 6.5;
+    const w = v1Building.walkwayM;
+    const old = [
+      { x: -hw - w.left, y: -hd - w.back },
+      { x: hw + w.right, y: -hd - w.back },
+      { x: hw + w.right, y: hd + w.front },
+      { x: -hw - w.left, y: hd + w.front },
+    ].map((q) => {
+      const r = rotate(q, 33);
+      return { x: 1015 + r.x, y: 2025 + r.y };
+    });
+    const ring = walkwayRing(b);
+    for (const q of old) expect(ring.some((r) => distance(q, r) < 1e-9)).toBe(true);
+  });
+
+  it('多角形の建物も往復できる。外形・入口が正しくなければ場所を知らせる', () => {
+    const p: Project = {
+      ...fullProject(),
+      building: {
+        center: { x: 1015, y: 2025 },
+        rotationDeg: 12.5,
+        shape: {
+          kind: 'polygon',
+          outline: [
+            { x: -10, y: -5 },
+            { x: 10, y: -5 },
+            { x: 10, y: 0 },
+            { x: 0, y: 0 },
+            { x: 0, y: 5 },
+            { x: -10, y: 5 },
+          ],
+        },
+        entrance: { edgeIndex: 4, t: 0.25 },
+        walkwayM: { front: 2, back: 1, left: 1, right: 0 },
+      },
+    };
+    const text = serializeProject(p, null, new Date());
+    expect(parseProjectFile(text).project).toEqual(p);
+
+    type J = {
+      project: {
+        building: {
+          shape: { outline: Array<{ x: number; y: number }> };
+          entrance: { edgeIndex: number; t: number };
+        };
+      };
+    };
+    const cw = JSON.parse(text) as J;
+    cw.project.building.shape.outline.reverse();
+    expect(() => parseProjectFile(JSON.stringify(cw))).toThrow(
+      /project\.building\.shape\.outline：反時計回りの多角形ではありません/,
+    );
+    const edge = JSON.parse(text) as J;
+    edge.project.building.entrance.edgeIndex = 6;
+    expect(() => parseProjectFile(JSON.stringify(edge))).toThrow(
+      /project\.building\.entrance\.edgeIndex：外形の辺の番号（0〜5）ではありません/,
+    );
+    const t = JSON.parse(text) as J;
+    t.project.building.entrance.t = 1.5;
+    expect(() => parseProjectFile(JSON.stringify(t))).toThrow(/project\.building\.entrance\.t/);
   });
 });

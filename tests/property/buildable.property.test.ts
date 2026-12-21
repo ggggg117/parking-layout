@@ -55,7 +55,7 @@ describe('配置可能領域の性質', () => {
           // mm に丸めるため、面積の許容誤差は「周長 × 1mm」程度
           const tol =
             (perimeter(S.outer) +
-              (building ? 2 * (building.widthM + building.depthM) + 20 : 0) +
+              (building ? perimeter(buildingRing(building)) + 20 : 0) +
               exclusions.length * 80) *
             1e-3;
 

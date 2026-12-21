@@ -17,12 +17,7 @@
 import { CIRCULATION } from '../config/search';
 import { SCORING, type ScoringWeights } from '../config/scoring';
 import type { Standards } from '../config/standards';
-import {
-  buildingEntrancePoint,
-  buildingRing,
-  buildingSideMidpoint,
-  buildingSideNormal,
-} from '../domain/building';
+import { buildingEntranceNormal, buildingEntrancePoint, buildingRing } from '../domain/building';
 import type {
   Aisle,
   CandidateParams,
@@ -95,7 +90,7 @@ export interface EvalContext {
   /** 歩行距離の目的地：建物の入口。建物がなければ最初の出入口の中点 */
   walkTarget: Vec2 | null;
   buildingRing: Ring | null;
-  /** 建物の正面の辺の中点と外向きの法線（Q13-7） */
+  /** 建物の正面：入口の点と、入口の辺の外向きの法線（Q13-7、DECISIONS M7-C） */
   front: { point: Vec2; normal: Vec2 } | null;
   siteAreaM2: number;
   /** 敷地の重心（建物も出入口もないときの、車いす使用者用区画を寄せる先） */
@@ -122,9 +117,7 @@ export function createEvalContext(
     connectors,
     walkTarget: b ? buildingEntrancePoint(b) : (entrancePoints[0] ?? null),
     buildingRing: b ? buildingRing(b) : null,
-    front: b
-      ? { point: buildingSideMidpoint(b, 'front'), normal: buildingSideNormal(b, 'front') }
-      : null,
+    front: b ? { point: buildingEntrancePoint(b), normal: buildingEntranceNormal(b) } : null,
     siteAreaM2: polygonArea(input.site.boundary),
     siteCentroid: ringCentroid(ring),
   };

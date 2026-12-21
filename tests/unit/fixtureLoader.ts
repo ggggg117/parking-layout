@@ -4,6 +4,7 @@
 
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { buildingFromV1 } from '../../src/domain/building';
 import { createSite } from '../../src/domain/project';
 import type {
   Building,
@@ -32,6 +33,39 @@ export interface FixtureSearch {
   handAngled?: Array<{ params: CandidateParams; total: number }>;
 }
 
+interface FixtureRectBuilding {
+  center: XY;
+  widthM: number;
+  depthM: number;
+  rotationDeg: number;
+  entranceSide: BuildingSide;
+  walkwayM: Record<BuildingSide, number>;
+}
+
+interface FixturePolygonBuilding {
+  center: XY;
+  rotationDeg: number;
+  outline: XY[];
+  entrance: { edgeIndex: number; t: number };
+  walkwayM: Record<BuildingSide, number>;
+}
+
+function fixtureBuilding(
+  raw: FixtureRectBuilding | FixturePolygonBuilding,
+  pt: (xy: XY) => Vec2,
+): Building {
+  if ('outline' in raw) {
+    return {
+      center: pt(raw.center),
+      rotationDeg: raw.rotationDeg,
+      shape: { kind: 'polygon', outline: raw.outline.map(([x, y]) => ({ x, y })) },
+      entrance: { ...raw.entrance },
+      walkwayM: { ...raw.walkwayM },
+    };
+  }
+  return buildingFromV1({ ...raw, center: pt(raw.center), walkwayM: { ...raw.walkwayM } });
+}
+
 interface FixtureFile {
   name: string;
   summary: string;
@@ -40,14 +74,11 @@ interface FixtureFile {
   outer: XY[];
   roadEdges: number[];
   setbackM: number;
-  building: null | {
-    center: XY;
-    widthM: number;
-    depthM: number;
-    rotationDeg: number;
-    entranceSide: BuildingSide;
-    walkwayM: Record<BuildingSide, number>;
-  };
+  /**
+   * 長方形は版 1 の書き方（間口・奥行き・入口の面。buildingFromV1 で今の形にする）。
+   * 多角形は outline（中心からのローカル座標、反時計回り）と entrance で書く
+   */
+  building: null | FixtureRectBuilding | FixturePolygonBuilding;
   entrances: Array<Omit<Entrance, 'id'>>;
   exclusions: XY[][];
   buildableAreaM2?: number;
@@ -79,9 +110,7 @@ export function loadFixture(name: string, shift: Vec2 = { x: 0, y: 0 }): Fixture
     roadEdges: raw.roadEdges,
     setbackM: raw.setbackM,
   };
-  const building: Building | null = raw.building
-    ? { ...raw.building, center: pt(raw.building.center), walkwayM: { ...raw.building.walkwayM } }
-    : null;
+  const building: Building | null = raw.building ? fixtureBuilding(raw.building, pt) : null;
   const entrances: Entrance[] = raw.entrances.map((e, i) => ({ ...e, id: `e${i + 1}` }));
   const exclusions: Exclusion[] = raw.exclusions.map((r, i) => ({
     id: `x${i + 1}`,

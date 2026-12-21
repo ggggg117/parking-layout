@@ -140,7 +140,7 @@ test('プロジェクトを JSON に保存して開き直すと、入力と選�
     selectedResult: { id: string } | null;
   };
   expect(json.format).toBe('parking-layout/project');
-  expect(json.schemaVersion).toBe(1);
+  expect(json.schemaVersion).toBe(2);
   expect(json.project.site).not.toBeNull();
   expect(json.project.entrances).toHaveLength(1);
   expect(json.project.selectedPlanId).toBe(json.selectedResult?.id);

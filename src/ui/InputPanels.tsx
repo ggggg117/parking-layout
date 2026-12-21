@@ -5,9 +5,11 @@
 import { useState } from 'react';
 import { BUILDING_PRESETS } from '../config/buildingPresets';
 import type { BuildingSide, Entrance, Warning } from '../domain/types';
-import { buildingAreaM2 } from '../domain/building';
+import { BUILDING_GEOMETRY } from '../config/building';
+import { buildingAreaM2, buildingRing } from '../domain/building';
 import { entranceGeometry } from '../domain/entrance';
-import { polygonArea, ringCentroid } from '../geo/polygon';
+import { edgeLengths, polygonArea, ringCentroid } from '../geo/polygon';
+import { EPS_M } from '../geo/vec';
 import { useProjectStore } from '../store/projectStore';
 import { useUiStore } from '../store/uiStore';
 import { NumberField } from './NumberField';
@@ -16,7 +18,10 @@ import { useBuildable, useInputWarnings, useStandards } from './derived';
 import {
   addRectExclusion,
   faceBuildingToRoad,
+  parsePolygonText,
   placeBuildingPreset,
+  placePolygonBuilding,
+  rectShapeWithFrontage,
   removeExclusion,
   roundRotation,
   setPlacingEntrance,
@@ -54,6 +59,11 @@ function BuildingPanel() {
   const setBuilding = useProjectStore((s) => s.setBuilding);
   if (!site) return null;
 
+  const ring = b ? buildingRing(b) : [];
+  const lengths = edgeLengths(ring);
+  const entranceEdge = b ? Math.min(Math.max(0, b.entrance.edgeIndex), ring.length - 1) : 0;
+  const entranceLen = lengths[entranceEdge] ?? 0;
+
   return (
     <div className="block" data-testid="building-panel">
       <h3>建物</h3>
@@ -78,30 +88,18 @@ function BuildingPanel() {
         <>
           <table className="grid form" data-testid="building-table">
             <tbody>
-              <tr>
-                <th>間口（正面の辺）[m]</th>
-                <td>
-                  <NumberField
-                    value={b.widthM}
-                    digits={2}
-                    min={0.1}
-                    ariaLabel="建物の間口"
-                    onCommit={accept((v) => update({ widthM: v }))}
-                  />
-                </td>
-              </tr>
-              <tr>
-                <th>奥行き [m]</th>
-                <td>
-                  <NumberField
-                    value={b.depthM}
-                    digits={2}
-                    min={0.1}
-                    ariaLabel="建物の奥行き"
-                    onCommit={accept((v) => update({ depthM: v }))}
-                  />
-                </td>
-              </tr>
+              {b.shape.kind === 'rect' ? (
+                <RectSizeRows
+                  edgeIndex={b.entrance.edgeIndex}
+                  widthM={b.shape.widthM}
+                  depthM={b.shape.depthM}
+                />
+              ) : (
+                <tr>
+                  <th>形</th>
+                  <td data-testid="building-shape">多角形（頂点 {ring.length}）</td>
+                </tr>
+              )}
               <tr>
                 <th>中心 x（東）[m]</th>
                 <td>
@@ -136,19 +134,40 @@ function BuildingPanel() {
                 </td>
               </tr>
               <tr>
-                <th>入口の面</th>
+                <th>入口の辺（正面）</th>
                 <td>
                   <select
-                    aria-label="建物の入口の面"
-                    value={b.entranceSide}
-                    onChange={(e) => update({ entranceSide: e.target.value as BuildingSide })}
+                    aria-label="建物の入口の辺"
+                    value={entranceEdge}
+                    onChange={(e) =>
+                      // 外形はそのまま。入口の辺が替わると、間口（入口の辺の長さ）と歩行帯の面が替わる
+                      update({ entrance: { edgeIndex: Number(e.target.value), t: 0.5 } })
+                    }
                   >
-                    {(Object.keys(SIDE_LABEL) as BuildingSide[]).map((k) => (
-                      <option key={k} value={k}>
-                        {SIDE_LABEL[k]}
+                    {lengths.map((len, i) => (
+                      <option key={i} value={i}>
+                        {`辺 ${i + 1}（${formatLength(len)}）`}
                       </option>
                     ))}
                   </select>
+                </td>
+              </tr>
+              <tr>
+                <th>入口の位置（辺の始点から）[m]</th>
+                <td>
+                  <NumberField
+                    value={b.entrance.t * entranceLen}
+                    digits={2}
+                    min={0}
+                    ariaLabel="建物の入口の位置"
+                    onCommit={(v) => {
+                      if (!(entranceLen > 0) || v > entranceLen + EPS_M) return false;
+                      update({
+                        entrance: { edgeIndex: entranceEdge, t: Math.min(1, v / entranceLen) },
+                      });
+                      return true;
+                    }}
+                  />
                 </td>
               </tr>
               {WALKWAY_SIDES.map((side) => (
@@ -169,13 +188,20 @@ function BuildingPanel() {
           </table>
           <p className="small">建物の面積 {formatArea(buildingAreaM2(b))}</p>
           <div className="row gap">
-            <button
-              type="button"
-              className="small-btn"
-              onClick={() => update({ widthM: b.depthM, depthM: b.widthM })}
-            >
-              間口と奥行きを入れ替える
-            </button>
+            {b.shape.kind === 'rect' && (
+              <button
+                type="button"
+                className="small-btn"
+                onClick={() => {
+                  if (b.shape.kind !== 'rect') return;
+                  update({
+                    shape: { kind: 'rect', widthM: b.shape.depthM, depthM: b.shape.widthM },
+                  });
+                }}
+              >
+                間口と奥行きを入れ替える
+              </button>
+            )}
             <button
               type="button"
               className="small-btn"
@@ -190,12 +216,106 @@ function BuildingPanel() {
           </div>
           <p className="muted small">
             地図上で建物をドラッグして動かし、⟳
-            のハンドルをドラッグして回転できます。案を地図に表示しているあいだは、建物をクリック（タップ）して選んだときだけハンドルを出します（Esc
-            キーか、ほかの場所のクリックで選択を外します）。黄色の点が入口です。
+            のハンドルをドラッグして回転できます。黄色の点が入口で、ドラッグして外形の辺に沿って動かせます。入口のある辺が正面で、外向きの向きが正面と
+            {BUILDING_GEOMETRY.frontMaxDeg}° 以内の辺も正面、{BUILDING_GEOMETRY.backMinDeg}°
+            以上の辺は背面、ほかは左右の歩行帯の幅になります。案を地図に表示しているあいだは、建物をクリック（タップ）して選んだときだけハンドルを出します（Esc
+            キーか、ほかの場所のクリックで選択を外します）。
           </p>
         </>
       )}
+      <PolygonBuildingInput />
     </div>
+  );
+}
+
+/** 長方形の間口（入口のある辺の長さ）と奥行き */
+function RectSizeRows({
+  edgeIndex,
+  widthM,
+  depthM,
+}: {
+  edgeIndex: number;
+  widthM: number;
+  depthM: number;
+}) {
+  const update = useProjectStore((s) => s.updateBuilding);
+  const even = edgeIndex % 2 === 0;
+  const frontage = even ? widthM : depthM;
+  const depth = even ? depthM : widthM;
+  return (
+    <>
+      <tr>
+        <th>間口（正面の辺）[m]</th>
+        <td>
+          <NumberField
+            value={frontage}
+            digits={2}
+            min={0.1}
+            ariaLabel="建物の間口"
+            onCommit={accept((v) =>
+              update({ shape: rectShapeWithFrontage(edgeIndex, { widthM: v, depthM: depth }) }),
+            )}
+          />
+        </td>
+      </tr>
+      <tr>
+        <th>奥行き [m]</th>
+        <td>
+          <NumberField
+            value={depth}
+            digits={2}
+            min={0.1}
+            ariaLabel="建物の奥行き"
+            onCommit={accept((v) =>
+              update({ shape: rectShapeWithFrontage(edgeIndex, { widthM: frontage, depthM: v }) }),
+            )}
+          />
+        </td>
+      </tr>
+    </>
+  );
+}
+
+/** 例：L 字（敷地の重心からの東・北の距離） */
+const POLYGON_EXAMPLE = ['-15, -10', '15, -10', '15, 0', '0, 0', '0, 10', '-15, 10'].join('\n');
+
+/** 多角形の建物を数値で入力する（L 字など。図面の読み込みは M7-2） */
+function PolygonBuildingInput() {
+  const std = useStandards();
+  const [text, setText] = useState(POLYGON_EXAMPLE);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <details className="small" data-testid="polygon-building-input">
+      <summary>多角形の建物を数値で入力する</summary>
+      <p className="muted small">
+        1 行に 1 つの頂点を「x, y」で入力します（敷地の重心から東へ x m、北へ y
+        m）。今の建物と置き換えます。
+      </p>
+      <textarea
+        aria-label="多角形の建物の頂点"
+        rows={6}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+      />
+      <div className="row gap">
+        <button
+          type="button"
+          className="small-btn"
+          onClick={() => {
+            const pts = parsePolygonText(text);
+            const err = pts ? placePolygonBuilding(pts, std) : '読めない行があります。';
+            setError(err);
+          }}
+        >
+          この形で置く
+        </button>
+      </div>
+      {error && (
+        <p className="warn small" role="alert">
+          {error}
+        </p>
+      )}
+    </details>
   );
 }
 

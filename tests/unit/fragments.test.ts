@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { STANDARDS } from '../../src/config/standards';
-import { walkwayRing } from '../../src/domain/building';
+import { walkwayRing, createRectBuilding } from '../../src/domain/building';
 import { createSite } from '../../src/domain/project';
 import type { Building, Ring } from '../../src/domain/types';
 import { drawingData } from '../../src/export/drawingData';
@@ -131,14 +131,13 @@ describe('細片の条件に当たる主車路のほかの形', () => {
       v(45.47918437384865, 59.23482619098422),
       v(28.773883137710257, 29.457974568698198),
     ];
-    const building: Building = {
+    const building: Building = createRectBuilding({
       center: v(21.8, 37.8),
       widthM: 5,
       depthM: 23.1,
       rotationDeg: 254,
-      entranceSide: 'front',
       walkwayM: { front: 2.7, back: 0, left: 2.8, right: 0 },
-    };
+    });
     const edge = 624097383 % outer.length;
     const site = { ...createSite(outer, 9), setbackM: 0, roadEdges: [edge] };
     const input = {

@@ -44,6 +44,9 @@ export const DXF_STYLE = {
   entranceTickM: 1.0,
   /** 出入口の番号の文字の高さ */
   entranceTextHeightM: 0.8,
+  /** 建物の入口の印：入口の点から外へ出す線の長さと、入口の点の円の半径 */
+  buildingEntranceTickM: 1.5,
+  buildingEntranceRadiusM: 0.3,
 } as const;
 
 /**
@@ -121,6 +124,12 @@ export function buildDxf(d: DrawingData, meta: DxfMeta): string {
   if (d.building) {
     on('BUILDING');
     poly(d.building);
+  }
+  if (d.buildingEntrance) {
+    const { point, normal } = d.buildingEntrance;
+    on('BUILDING');
+    line(point, add(point, scale(normal, DXF_STYLE.buildingEntranceTickM)));
+    dw.drawCircle(point.x, point.y, DXF_STYLE.buildingEntranceRadiusM);
   }
 
   // 車路（主車路・横断車路・出入口からの通路）、転回スペース、隅切り

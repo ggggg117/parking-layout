@@ -63,27 +63,120 @@ export const starSite = fc
 
 export const siteRing = fc.oneof(convexSite, starSite);
 
-export const buildingArb: fc.Arbitrary<Building | null> = fc.option(
-  fc.record({
-    center: fc
-      .record({ x: fc.integer({ min: 100, max: 700 }), y: fc.integer({ min: 100, max: 700 }) })
-      .map((c) => ({ x: c.x / 10, y: c.y / 10 })),
+const centerArb = fc
+  .record({ x: fc.integer({ min: 100, max: 700 }), y: fc.integer({ min: 100, max: 700 }) })
+  .map((c) => ({ x: c.x / 10, y: c.y / 10 }));
+
+const walkwayArb = fc.record({
+  front: fc.integer({ min: 0, max: 30 }).map((v) => v / 10),
+  back: fc.integer({ min: 0, max: 30 }).map((v) => v / 10),
+  left: fc.integer({ min: 0, max: 30 }).map((v) => v / 10),
+  right: fc.integer({ min: 0, max: 30 }).map((v) => v / 10),
+});
+
+/** 入口：辺の番号は外形の辺の数で割った余りにする */
+const entranceArb = fc.record({
+  edge: fc.integer({ min: 0, max: 99 }),
+  t: fc.integer({ min: 0, max: 100 }).map((v) => v / 100),
+});
+
+const rectBuildingArb: fc.Arbitrary<Building> = fc
+  .record({
+    center: centerArb,
     widthM: fc.integer({ min: 50, max: 250 }).map((v) => v / 10),
     depthM: fc.integer({ min: 50, max: 250 }).map((v) => v / 10),
     rotationDeg: fc.integer({ min: 0, max: 359 }),
-    entranceSide: fc.constantFrom(
-      'front' as const,
-      'back' as const,
-      'left' as const,
-      'right' as const,
+    entrance: entranceArb,
+    walkwayM: walkwayArb,
+  })
+  .map(({ center, widthM, depthM, rotationDeg, entrance, walkwayM }) => ({
+    center,
+    rotationDeg,
+    shape: { kind: 'rect' as const, widthM, depthM },
+    entrance: { edgeIndex: entrance.edge % 4, t: entrance.t },
+    walkwayM,
+  }));
+
+/** 多角形の建物（ローカル座標の外形・反時計回り） */
+function polygonBuilding(
+  outline: Ring,
+  center: Vec2,
+  rotationDeg: number,
+  entrance: { edge: number; t: number },
+  walkwayM: Building['walkwayM'],
+): Building {
+  return {
+    center,
+    rotationDeg,
+    shape: { kind: 'polygon', outline },
+    entrance: { edgeIndex: entrance.edge % outline.length, t: entrance.t },
+    walkwayM,
+  };
+}
+
+/** L 字の建物：w × d の長方形から、角の nw × nd を切り欠いたもの */
+export const lShapeBuildingArb: fc.Arbitrary<Building> = fc
+  .record({
+    center: centerArb,
+    w: fc.integer({ min: 80, max: 250 }),
+    d: fc.integer({ min: 80, max: 250 }),
+    nw: fc.integer({ min: 20, max: 70 }),
+    nd: fc.integer({ min: 20, max: 70 }),
+    rotationDeg: fc.integer({ min: 0, max: 359 }),
+    entrance: entranceArb,
+    walkwayM: walkwayArb,
+  })
+  .map(({ center, w, d, nw, nd, rotationDeg, entrance, walkwayM }) => {
+    const hw = w / 20;
+    const hd = d / 20;
+    const cx = hw - nw / 10;
+    const cy = hd - nd / 10;
+    const outline: Ring = [
+      { x: -hw, y: -hd },
+      { x: hw, y: -hd },
+      { x: hw, y: cy },
+      { x: cx, y: cy },
+      { x: cx, y: hd },
+      { x: -hw, y: hd },
+    ];
+    return polygonBuilding(outline, center, rotationDeg, entrance, walkwayM);
+  });
+
+/** 星形の建物（中心から見た角度の順に頂点を並べた凹多角形。鋭い角を含む） */
+export const starBuildingArb: fc.Arbitrary<Building> = fc
+  .record({
+    center: centerArb,
+    vs: fc.array(
+      fc.record({
+        a: fc.integer({ min: 0, max: 359 }),
+        r: fc.integer({ min: 30, max: 120 }),
+      }),
+      { minLength: 5, maxLength: 10 },
     ),
-    walkwayM: fc.record({
-      front: fc.integer({ min: 0, max: 30 }).map((v) => v / 10),
-      back: fc.integer({ min: 0, max: 30 }).map((v) => v / 10),
-      left: fc.integer({ min: 0, max: 30 }).map((v) => v / 10),
-      right: fc.integer({ min: 0, max: 30 }).map((v) => v / 10),
-    }),
-  }),
+    rotationDeg: fc.integer({ min: 0, max: 359 }),
+    entrance: entranceArb,
+    walkwayM: walkwayArb,
+  })
+  .map(({ center, vs, rotationDeg, entrance, walkwayM }) => {
+    const uniq = [...new Map(vs.map((v) => [v.a, v])).values()].sort((p, q) => p.a - q.a);
+    const outline: Ring = uniq.map(({ a, r }) => ({
+      x: (r / 10) * Math.cos(a * (Math.PI / 180)),
+      y: (r / 10) * Math.sin(a * (Math.PI / 180)),
+    }));
+    return { outline, center, rotationDeg, entrance, walkwayM };
+  })
+  .filter(({ outline }) => outline.length >= 3 && signedArea(outline) > 10 && isSimpleRing(outline))
+  .map(({ outline, center, rotationDeg, entrance, walkwayM }) =>
+    polygonBuilding(outline, center, rotationDeg, entrance, walkwayM),
+  );
+
+/** 建物：なし・長方形・L 字・星形 */
+export const buildingArb: fc.Arbitrary<Building | null> = fc.option(
+  fc.oneof(
+    { arbitrary: rectBuildingArb, weight: 2 },
+    { arbitrary: lShapeBuildingArb, weight: 1 },
+    { arbitrary: starBuildingArb, weight: 1 },
+  ),
   { nil: null },
 );
 

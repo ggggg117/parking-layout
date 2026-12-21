@@ -37,17 +37,31 @@ export type BuildingSide = 'front' | 'back' | 'left' | 'right';
 /** 面ごとの値（正面・背面・左・右） */
 export type PerSide<T> = Record<BuildingSide, T>;
 
+/** 建物の入口：外形の辺 edgeIndex の上の点（t は 0〜1、辺の始点が 0） */
+export interface BuildingEntrance {
+  edgeIndex: number;
+  t: number;
+}
+
 /**
- * 建物。widthM はローカル x 方向（正面の辺＝間口）、depthM はローカル y 方向（奥行き）。
- * rotationDeg は東から反時計回り。front = ローカル +y 側、back = −y、right = +x、left = −x
- * （建物の内側から正面を見たときの左右）。入口は entranceSide の辺の中点。
+ * 建物の外形（DECISIONS M7-C）。ローカル座標は center が原点、回転前（rotationDeg = 0 のときの向き）。
+ *   - rect：プリセット・数値入力の長方形。widthM はローカル x 方向、depthM はローカル y 方向の長さ。
+ *     頂点 0 は (−w/2, −d/2) で反時計回り。辺 0 が −y 側、1 が +x 側、2 が +y 側、3 が −x 側
+ *   - polygon：図面などから取り込んだ多角形（反時計回り、穴なし、自己交差なし）
+ */
+export type BuildingShape =
+  { kind: 'rect'; widthM: number; depthM: number } | { kind: 'polygon'; outline: Ring };
+
+/**
+ * 建物。center は移動・回転の中心（平面直角座標）、rotationDeg は東から反時計回り（ローカル x 軸の向き）。
+ * 入口は外形の辺の上の点。歩行帯の面は入口のある辺を正面として決める（DECISIONS M7-B・M7-C。
+ * domain/building.ts の buildingEdgeSides）
  */
 export interface Building {
   center: Vec2;
-  widthM: number;
-  depthM: number;
   rotationDeg: number;
-  entranceSide: BuildingSide;
+  shape: BuildingShape;
+  entrance: BuildingEntrance;
   /** 面ごとの歩行帯の幅 [m]（建物の外側へ取る） */
   walkwayM: PerSide<number>;
 }

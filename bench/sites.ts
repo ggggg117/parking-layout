@@ -3,6 +3,7 @@
  * 座標は平面直角座標系の m（原点から離れた位置に置く）。
  */
 
+import { createRectBuilding } from '../src/domain/building';
 import { createSite } from '../src/domain/project';
 import type { Building, Ring, Vec2 } from '../src/domain/types';
 import type { LayoutInput } from '../src/layout/pipeline';
@@ -14,12 +15,22 @@ function ring(pts: Array<[number, number]>): Ring {
 }
 
 function building(cx: number, cy: number, w: number, d: number, rot: number): Building {
-  return {
+  return createRectBuilding({
     center: { x: O.x + cx, y: O.y + cy },
     widthM: w,
     depthM: d,
     rotationDeg: rot,
-    entranceSide: 'front',
+    walkwayM: { front: 2, back: 1, left: 1, right: 1 },
+  });
+}
+
+/** L 字の建物（ローカル座標の外形）。入口は南の辺（辺 0）の中点 */
+function lBuilding(cx: number, cy: number, outline: Array<[number, number]>): Building {
+  return {
+    center: { x: O.x + cx, y: O.y + cy },
+    rotationDeg: 0,
+    shape: { kind: 'polygon', outline: outline.map(([x, y]) => ({ x, y })) },
+    entrance: { edgeIndex: 0, t: 0.5 },
     walkwayM: { front: 2, back: 1, left: 1, right: 1 },
   };
 }
@@ -85,6 +96,29 @@ export const BENCH_SITES: BenchSite[] = [
         [0, 100],
       ],
       building(25, 83, 40, 30, 180),
+      0.5,
+    ),
+  },
+  {
+    // M7-1：多角形の建物（40 × 30m から北東の 15 × 12m を切り欠いた L 字）
+    name: '5,000㎡ 長方形 50×100＋L 字の建物（奥）',
+    areaM2: 5000,
+    limitMs: 10000,
+    input: input(
+      [
+        [0, 0],
+        [50, 0],
+        [50, 100],
+        [0, 100],
+      ],
+      lBuilding(25, 80, [
+        [-20, -15],
+        [20, -15],
+        [20, 3],
+        [5, 3],
+        [5, 15],
+        [-20, 15],
+      ]),
       0.5,
     ),
   },

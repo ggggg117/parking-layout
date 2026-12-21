@@ -4,6 +4,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createRectBuilding } from '../../src/domain/building';
 import { LOCKED_SEARCH, SEARCH } from '../../src/config/search';
 import { STANDARDS, resolveStandards } from '../../src/config/standards';
 import { emptyEdits, type ManualEdits } from '../../src/domain/project';
@@ -79,14 +80,15 @@ describe('Undo/Redo の履歴（projectStore）', () => {
   it('同じ種類の連続した変更（ドラッグ）は、間隔が短ければ 1 つにまとめる', () => {
     const st = () => useProjectStore.getState();
     st().setSiteOuter(rect(0, 0, 30, 50), 9, 'manual');
-    st().setBuilding({
-      center: { x: 15, y: 25 },
-      widthM: 10,
-      depthM: 8,
-      rotationDeg: 0,
-      entranceSide: 'front',
-      walkwayM: { front: 0, back: 0, left: 0, right: 0 },
-    });
+    st().setBuilding(
+      createRectBuilding({
+        center: { x: 15, y: 25 },
+        widthM: 10,
+        depthM: 8,
+        rotationDeg: 0,
+        walkwayM: { front: 0, back: 0, left: 0, right: 0 },
+      }),
+    );
     st().updateBuilding({ center: { x: 15, y: 26 } });
     vi.advanceTimersByTime(HISTORY.coalesceMs / 2);
     st().updateBuilding({ center: { x: 15, y: 27 } });
