@@ -63,6 +63,22 @@ export const SEARCH: SearchParams = {
   maxWorkers: 8,
 };
 
+/**
+ * 探索の Worker を待つ時間の上限。読み込みに失敗しても error の知らせが来ない場合や、応答しなくなった場合に、
+ * 「計算中」のまま止まらないようにする（DECISIONS S-1）
+ */
+export interface WorkerParams {
+  /** 作った Worker が最初の呼び出し（ping）に答えるまでの上限 [ms]（スクリプトの読み込みを含む） */
+  startTimeoutMs: number;
+  /** 1 回の呼び出し（準備・候補のバッチの評価）の上限 [ms]。通常は 1 秒未満なので大きく取る */
+  callTimeoutMs: number;
+}
+
+export const WORKER: WorkerParams = {
+  startTimeoutMs: 20_000,
+  callTimeoutMs: 60_000,
+};
+
 export interface CirculationParams {
   /** コネクタの幅を狭めるときの刻み [m]（DECISIONS Q7：通れる最大の幅を探す） */
   connectorWidthStepM: number;

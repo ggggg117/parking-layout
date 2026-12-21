@@ -9,7 +9,7 @@ import { useEffect } from 'react';
 import { LOCKED_SEARCH, SEARCH } from '../config/search';
 import { UI } from '../config/ui';
 import { connectBrowserWorker } from '../compute/browserWorker';
-import { SearchClient, workerCount } from '../compute/searchClient';
+import { SearchClient, WorkerFailure, workerCount } from '../compute/searchClient';
 import { SearchAborted } from '../layout/search';
 import { useProjectStore } from '../store/projectStore';
 import { useResultStore } from '../store/resultStore';
@@ -75,6 +75,11 @@ export function runSearchNow(): void {
     (r) => useResultStore.getState().finish(r, stallAngles, lock !== null),
     (e: unknown) => {
       if (e instanceof SearchAborted) return;
+      if (e instanceof WorkerFailure) {
+        // Worker は終了させてあり、次の探索で作り直す（DECISIONS S-1）
+        useResultStore.getState().fail(`${e.message}。「再計算」で、もう一度試せます。`);
+        return;
+      }
       useResultStore.getState().fail(e instanceof Error ? e.message : String(e));
     },
   );
