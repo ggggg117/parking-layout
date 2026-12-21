@@ -33,6 +33,7 @@ import {
 import type { AisleDir } from '../../src/layout/modules';
 import { layoutPivot, placeCandidate } from '../../src/layout/pipeline';
 import { buildingArb, exclusionsArb, setbackArb, siteRing } from './generators';
+import { checkProperty } from './run';
 
 const std = resolveStandards();
 
@@ -75,8 +76,8 @@ function project(p: Vec2, a: Vec2, b: Vec2): { s: number; d: number; len: number
 }
 
 describe('1 つの候補での配置の性質', () => {
-  it('どんな敷地・建物・除外エリア・候補でも 1〜5 が成り立つ', () => {
-    fc.assert(
+  it('どんな敷地・建物・除外エリア・候補でも 1〜5 が成り立つ', async () => {
+    await checkProperty(
       fc.property(
         siteRing,
         setbackArb,
@@ -161,8 +162,8 @@ describe('1 つの候補での配置の性質', () => {
     );
   }, 60_000);
 
-  it('一方通行の向きを区間ごとに変えても、重ならず、面している区間の向きへ傾く', () => {
-    fc.assert(
+  it('一方通行の向きを区間ごとに変えても、重ならず、面している区間の向きへ傾く', async () => {
+    await checkProperty(
       fc.property(
         siteRing,
         setbackArb,

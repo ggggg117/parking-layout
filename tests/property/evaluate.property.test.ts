@@ -7,11 +7,13 @@
  *   3. すべての区画が、いずれかの出入口から到達できる（車路のグラフを、テストの中で別にたどる）
  *   4. 区画と車路（主車路・横断車路・コネクタ）、転回スペース、隅切りが重ならない
  *   5. 車いす使用者用区画の数が必要数以上（足りない案は除外の印が付く）
+ *   6. 探索の枝刈りに使う上限（ev.bound）が完全評価の台数以上（DECISIONS M5-Q2-2）
  * 1〜4 の検査は tests/unit/layoutChecks.ts（固定ケースのテストと共有）。
  * 軽自動車の区画の上限の割合（DECISIONS Q3・P8）を変えたときも、1〜4 と、軽の台数が上限以下、
  * 軽の区画が 2.0 × 3.6m を含むこと、配置直後の台数が完全評価の台数以上（探索の枝刈りの上限）、
  * 台数が上限 0（軽なし）の評価より減らないことを確かめる。
  * 回数は既定で 200 回。PROP_RUNS で変えられる（例：PROP_RUNS=2000 npx vitest run tests/property）。
+ * 乱数の種は実行ごとに変わる。失敗したときは、種と再現のコマンドがエラーの先頭に出る（tests/property/run.ts）。
  */
 
 import * as fc from 'fast-check';
@@ -24,6 +26,7 @@ import { createEvalContext, evaluateCandidate } from '../../src/layout/evaluate'
 import { stallFitsKind } from '../../src/layout/edits';
 import { checkLayout } from '../unit/layoutChecks';
 import { buildingArb, exclusionsArb, setbackArb, siteRing } from './generators';
+import { checkProperty } from './run';
 
 const std = resolveStandards();
 
@@ -44,8 +47,8 @@ const entrancesArb = fc.array(
 );
 
 describe('完全評価の性質（仕様 10.2）', () => {
-  it('どんな敷地・建物・除外エリア・出入口・候補でも 1〜5 が成り立つ', () => {
-    fc.assert(
+  it('どんな敷地・建物・除外エリア・出入口・候補でも 1〜5 が成り立つ', async () => {
+    await checkProperty(
       fc.property(
         siteRing,
         setbackArb,
@@ -82,14 +85,16 @@ describe('完全評価の性質（仕様 10.2）', () => {
             expect(r.metrics.accessible).toBeLessThan(need);
           }
           expect(r.metrics.total).toBe(r.stalls.length);
+          // 6. 探索の枝刈りに使う上限（ev.bound）は、完全評価の台数以上（DECISIONS M5-Q2-2）
+          expect(ev.bound).toBeGreaterThanOrEqual(r.metrics.total);
         },
       ),
       { numRuns: Number(process.env.PROP_RUNS ?? 200) },
     );
   }, 600_000);
 
-  it('軽自動車の区画の上限の割合を変えても、1〜4 が成り立ち、軽の台数は上限以下', () => {
-    fc.assert(
+  it('軽自動車の区画の上限の割合を変えても、1〜4 が成り立ち、軽の台数は上限以下', async () => {
+    await checkProperty(
       fc.property(
         siteRing,
         buildingArb,
@@ -117,7 +122,7 @@ describe('完全評価の性質（仕様 10.2）', () => {
           expect(checkLayout(r, entrances, ctx.buildable.islands)).toEqual([]);
           expect(r.metrics.kei).toBeLessThanOrEqual(ratio * r.metrics.total + 1e-9);
           for (const s of r.stalls) expect(stallFitsKind(s.polygon, s.kind, kstd)).toBe(true);
-          expect(ev.fast).toBeGreaterThanOrEqual(r.metrics.total);
+          expect(ev.bound).toBeGreaterThanOrEqual(r.metrics.total);
           // 軽を許しても、候補ごとの台数は軽なし（上限 0）より減らない（除外されない案どうし）
           const base = evaluateCandidate(createEvalContext(input, std), params);
           if (base.excluded === null) {

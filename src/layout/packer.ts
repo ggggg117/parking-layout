@@ -28,6 +28,7 @@ import { KEI_LAYOUT } from '../config/search';
 import {
   createStripContext,
   planStrips,
+  stripsUpperBound,
   type AisleDir,
   type AisleStrip,
   type RowKind,
@@ -204,8 +205,9 @@ function prepare(
 }
 
 /**
- * 配置直後の台数（動的計画法の値。横断車路の分は引いてある）。
- * 動線・車いすの処理で減ることはあっても増えないので、探索の枝刈りの上限に使う（C2）。
+ * 配置直後の台数（動的計画法の値。横断車路の分は引いてある）。探索で、完全評価する候補を選ぶ順番に使う。
+ * 角度付きの案では完全評価の台数がこれを超えることがあるので、枝刈りには boundIslandCount を使う
+ * （DECISIONS C2・M5-Q2-3）
  */
 export function fastIslandCount(
   island: PolygonM,
@@ -214,6 +216,21 @@ export function fastIslandCount(
   opts: PackOptions,
 ): number {
   return planStrips(prepare(island, params, std, opts).ctx).stalls;
+}
+
+/**
+ * 完全評価の台数の上限（探索の枝刈りに使う。DECISIONS M5-Q2-2）。一方通行の向きで区画の傾きが変わる分と、
+ * いちばん下の主車路の向き −1 の並べ方も含める。90° は区画が傾かず、向き付けもしないので、
+ * 配置直後の台数と同じ
+ */
+export function boundIslandCount(
+  island: PolygonM,
+  params: CandidateParams,
+  std: Standards,
+  opts: PackOptions,
+): number {
+  const { ctx } = prepare(island, params, std, opts);
+  return params.stallAngleDeg === 90 ? planStrips(ctx).stalls : stripsUpperBound(ctx);
 }
 
 export function frameIsland(

@@ -60,6 +60,7 @@ import { ONE_WAY_CAUSE_MESSAGE, type ExclusionCause } from './exclusion';
 import { aisleRects, computeMetrics, layoutWarnings } from './metrics';
 import {
   effectiveCrossMode,
+  boundIslandCount,
   fastIslandCount,
   frameIsland,
   layoutRow,
@@ -129,11 +130,19 @@ export function createEvalContext(
   };
 }
 
-/** 配置直後の台数（完全評価の台数の上限。C2） */
+/** 配置直後の台数（島ごとの和。探索で完全評価する順番に使う。C2） */
 export function fastCount(ctx: EvalContext, params: CandidateParams): number {
   const opts = { pivot: ctx.pivot, entrancePoints: ctx.entrancePoints };
   let n = 0;
   for (const is of ctx.buildable.islands) n += fastIslandCount(is, params, ctx.std, opts);
+  return n;
+}
+
+/** 完全評価の台数の上限（島ごとの和。探索の枝刈りに使う。DECISIONS M5-Q2-2） */
+export function boundCount(ctx: EvalContext, params: CandidateParams): number {
+  const opts = { pivot: ctx.pivot, entrancePoints: ctx.entrancePoints };
+  let n = 0;
+  for (const is of ctx.buildable.islands) n += boundIslandCount(is, params, ctx.std, opts);
   return n;
 }
 
@@ -144,8 +153,8 @@ export interface Evaluation {
   /** 除外の原因の内訳（excluded が null なら null） */
   cause: ExclusionCause | null;
   secondary: Secondary;
-  /** 配置直後の台数（参考） */
-  fast: number;
+  /** 完全評価の台数の上限（boundCount。この評価の台数はこれを超えない） */
+  bound: number;
 }
 
 const fmt = (x: number, digits = 1): string =>
@@ -840,14 +849,15 @@ export function evaluateCandidate(ctx: EvalContext, params: CandidateParams): Ev
   // 軽自動車の区画を使う案は、列の配置（動的計画法）の時点では台数が多くても、コネクタ・転回・
   // 車いす使用者用区画の処理と上限の割合（capKeiStalls）のあとで、軽を使わない案より少なくなることがある。
   // 軽を使わない案も評価して、良いほうを採る（上限を 0 より大きくしても、候補ごとの台数は減らない）。
-  // 軽を使わない案の台数は、その配置直後の台数を超えないので、それに届いていれば評価しない（性能のため）
+  // 軽を使わない案の台数は、その上限（boundCount）を超えないので、それに届いていれば評価しない（性能のため）
   const noKei = withoutKei(ctx);
-  if (ev.excluded === null && ev.result.metrics.total >= fastCount(noKei, params)) return ev;
+  if (ev.excluded === null && ev.result.metrics.total >= boundCount(noKei, params)) return ev;
   const alt = evaluateOnce(noKei, params);
   const rank = (e: Evaluation): number =>
     e.excluded === 'ONE_WAY_UNSOLVABLE' ? 2 : e.excluded !== null ? 1 : 0;
   const d = rank(alt) - rank(ev) || compareScore(alt.result.scoreVector, ev.result.scoreVector);
-  return d < 0 ? { ...alt, fast: ev.fast } : ev;
+  // 軽を使う上限は、軽を使わない上限以上（軽を使わない並べ方も含めて数えるので）
+  return d < 0 ? { ...alt, bound: ev.bound } : ev;
 }
 
 /** 軽自動車の区画を置かない評価の文脈（基準値の上限の割合だけを 0 にしたもの） */
@@ -1069,7 +1079,7 @@ function finalize(
     excluded,
     cause,
     secondary,
-    fast: fastCount(ctx, params),
+    bound: boundCount(ctx, params),
     result: {
       id: candidateId(params),
       stalls,

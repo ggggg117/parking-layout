@@ -6,7 +6,8 @@
  *
  * 枝刈り（承認済みの変更 C2）：
  *   - 駐車角度の単位：面積(A) ÷ 1 台あたりの理論最小面積 が暫定 3 位の台数を下回れば、その角度を飛ばす
- *   - 候補の単位：配置直後の台数（完全評価の台数の上限）が暫定 3 位の台数を下回れば、完全評価を飛ばす
+ *   - 候補の単位：完全評価の台数の上限（Evaluator.bound）が暫定 3 位の台数を下回れば、完全評価を飛ばす。
+ *     完全評価する順番は配置直後の台数（Evaluator.fast。見積り）で決める（DECISIONS M5-Q2-3）
  *   暫定 3 位は「軸の角度が互いに 10° 以上違う」条件で選んだ 3 位（多様性の条件を満たす 3 位）。
  */
 
@@ -36,7 +37,10 @@ export interface FullEval {
 }
 
 export interface Evaluator {
+  /** 配置直後の台数（完全評価する候補を選ぶ順番に使う） */
   fast(batch: CandidateParams[]): Promise<number[]>;
+  /** 完全評価の台数の上限（暫定 3 位に届かない候補を飛ばす枝刈りに使う。DECISIONS M5-Q2-2） */
+  bound(batch: CandidateParams[]): Promise<number[]>;
   full(batch: CandidateParams[]): Promise<FullEval[]>;
 }
 
@@ -157,7 +161,14 @@ function chunk<T>(xs: readonly T[], n: number): T[][] {
 
 interface Scored {
   params: CandidateParams;
+  /** 配置直後の台数（完全評価する順番・細かく探す角度と開始位置の選び方に使う） */
   fast: number;
+  /**
+   * 完全評価の台数の上限（暫定 3 位に届かない候補を飛ばす枝刈りに使う。DECISIONS M5-Q2-3）。
+   * 上限は配置直後の台数以上なので、配置直後の台数が暫定 3 位に届かない候補のときだけ求める（null は未計算）。
+   * 90° は配置直後の台数と同じ
+   */
+  bound: number | null;
 }
 
 export async function runSearch(
@@ -197,8 +208,31 @@ export async function runSearch(
     );
     fastCount += cands.length;
     const flat = res.flat();
-    return cands.map((params, i) => ({ params, fast: flat[i] ?? 0 }));
+    return cands.map((params, i) => {
+      const fast = flat[i] ?? 0;
+      return { params, fast, bound: params.stallAngleDeg === 90 ? fast : null };
+    });
   };
+  /** 上限がまだない候補の上限を求める */
+  const fillBounds = async (list: readonly Scored[]): Promise<void> => {
+    const need = list.filter((s) => s.bound === null);
+    if (need.length === 0) return;
+    const res = await pool(
+      chunk(
+        need.map((s) => s.params),
+        p.batchSize,
+      ),
+      opts.concurrency,
+      (b) => ev.bound(b),
+      opts.signal,
+    );
+    const flat = res.flat();
+    need.forEach((s, i) => {
+      s.bound = flat[i] ?? Number.POSITIVE_INFINITY;
+    });
+  };
+  /** 上限（未計算なら配置直後の台数より小さくないことだけがわかる） */
+  const boundOf = (s: Scored): number => s.bound ?? Number.POSITIVE_INFINITY;
 
   const fixed = opts.fixedAxisDeg;
   const axes = fixed !== undefined ? [normalizeAxisDeg(fixed)] : axisCandidates(site, building, p);
@@ -299,9 +333,11 @@ export async function runSearch(
 
     // 完全評価：軸の角度と横断車路のモードごとに、配置直後の台数の多い開始位置を上から
     // fullOffsetsPerAxisMode 個（配置直後の台数が同じでも、動線の検証の後の台数は開始位置で変わるため）
+    // 配置直後の台数が 0 の候補も、上限が 1 以上なら残す
+    await fillBounds(scored.filter((s) => s.fast <= 0));
     const groups = new Map<string, Scored[]>();
     for (const s of scored) {
-      if (s.fast <= 0) continue;
+      if (boundOf(s) <= 0) continue;
       const k = `${s.params.axisDeg.toFixed(3)}|${s.params.crossAisleMode}`;
       const g = groups.get(k);
       if (g) g.push(s);
@@ -331,33 +367,39 @@ export async function runSearch(
     let done = 0;
 
     /**
-     * 列を上から完全評価する。暫定 3 位に届かない候補は飛ばす（sortedByFast なら以降も届かないので打ち切る）。
-     * accept が false の候補も飛ばす。budget 件で打ち切る
+     * 列を上から完全評価する。上限（bound）が暫定 3 位に届かない候補は飛ばす。列は配置直後の台数の順で、
+     * 上限の順ではないので、打ち切らずに最後まで見る（DECISIONS M5-Q2-3）。accept が false の候補も飛ばす。
+     * budget 件で打ち切る
      */
     const evaluateQueue = async (
       queue: Scored[],
       budget: number,
-      sortedByFast: boolean,
       accept: (s: Scored, th: number) => boolean,
     ): Promise<void> => {
       let used = 0;
       let qi = 0;
+      const lookahead = Math.max(1, opts.concurrency) * p.fullBatchSize * 4;
       while (qi < queue.length && used < budget) {
         if (opts.signal?.aborted) throw new SearchAborted();
         const th = threshold();
+        // 配置直後の台数が暫定 3 位に届かない候補は、上限を求めてから決める（先の数件をまとめて）
+        await fillBounds(
+          queue.slice(qi, qi + lookahead).filter((s) => s.fast < th && accept(s, th)),
+        );
         // 並列に配る分だけまとめる（暫定 3 位を超えうるものだけ）
         const batches: CandidateParams[][] = [];
-        while (batches.length < Math.max(1, opts.concurrency) && qi < queue.length) {
+        let waitBound = false;
+        while (batches.length < Math.max(1, opts.concurrency) && qi < queue.length && !waitBound) {
           const b: CandidateParams[] = [];
           while (b.length < p.fullBatchSize && qi < queue.length) {
-            const s = queue[qi++] as Scored;
-            done++;
-            if (s.fast < th && sortedByFast) {
-              done += queue.length - qi;
-              qi = queue.length; // 並べ替え済みなので、以降もすべて上限が暫定 3 位を下回る
+            const s = queue[qi] as Scored;
+            if (s.bound === null && s.fast < th && accept(s, th)) {
+              waitBound = true; // 上限を次の回で求める
               break;
             }
-            if (s.fast < th || !accept(s, th)) continue;
+            qi++;
+            done++;
+            if (boundOf(s) < th || !accept(s, th)) continue;
             const id = candidateId(s.params);
             if (seenFull.has(id)) continue;
             seenFull.add(id);
@@ -365,7 +407,10 @@ export async function runSearch(
           }
           if (b.length > 0) batches.push(b);
         }
-        if (batches.length === 0) break;
+        if (batches.length === 0) {
+          if (waitBound) continue;
+          break;
+        }
         const res = await pool(batches, opts.concurrency, (b) => ev.full(b), opts.signal);
         for (const r of res.flat()) {
           fullCount++;
@@ -387,7 +432,7 @@ export async function runSearch(
     const first = (rounds[0] ?? []).sort(
       (x, y) => y.fast - x.fast || x.params.axisDeg - y.params.axisDeg,
     );
-    await evaluateQueue(first, p.maxFullEvaluations, true, () => true);
+    await evaluateQueue(first, p.maxFullEvaluations, () => true);
     // 2 巡目以降：1 巡目で暫定 3 位に近かった組（差が 1 台以内）だけ、ほかの開始位置も評価する
     const more = rounds
       .slice(1)
@@ -398,7 +443,6 @@ export async function runSearch(
     await evaluateQueue(
       more,
       p.maxExtraFullEvaluations,
-      false,
       (s, th) => (groupBest.get(keyOf(s.params)) ?? -1) >= th - 1,
     );
   }

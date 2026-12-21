@@ -15,6 +15,7 @@ export function connectBrowserWorker(): WorkerHandle {
   return {
     init: (id, input, std, weights) => api.init(id, input, std, weights),
     fast: (id, batch) => api.fast(id, batch),
+    bound: (id, batch) => api.bound(id, batch),
     full: (id, batch) => api.full(id, batch),
     terminate: () => {
       api[Comlink.releaseProxy]();

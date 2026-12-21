@@ -143,6 +143,12 @@ export interface StripContext {
   /** 列の区画を置ける x' 区間（向いている車路の区間との共通部分） */
   rowFree(row: RowSpec, obstacles?: readonly Ring[]): Interval[];
   rowValue(row: RowSpec, obstacles?: readonly Ring[]): number;
+  /**
+   * 列の台数の上限：向いている主車路の区間ごとに、区画の傾き（進行方向 ±1）の台数の多い方を足したもの。
+   * 一方通行の向き付け（M4-Q1）で主車路の区間ごとに向きが変わっても、列の台数はこれを超えない。
+   * 90° では傾きがないので rowValue と同じ（DECISIONS M5-Q2-2）
+   */
+  rowBoundValue(row: RowSpec, obstacles?: readonly Ring[]): number;
   /** 下の主車路（ya = lowerYa）と上の主車路（ya = upperYa）をつなぐ横断車路の帯 */
   crossBands(lowerYa: number, upperYa: number): CrossBand[];
   /** crossBands の帯の形だけ（障害物として使う） */
@@ -215,6 +221,27 @@ export function createStripContext(input: StripPlanInput): StripContext {
     return v;
   };
 
+  const boundMemo = new Map<string, number>();
+  const rowBoundValue = (row: RowSpec, obstacles: readonly Ring[] = []): number => {
+    if (cot === 0) return rowValue(row, obstacles);
+    const kind = row.kind ?? 'standard';
+    const k = `${key(row.ya)}|${row.face}|${kind}`;
+    if (obstacles.length === 0) {
+      const v = boundMemo.get(k);
+      if (v !== undefined) return v;
+    }
+    const { P } = rowDims(kind);
+    const free = ([1, -1] as const).map((dir) =>
+      freeIntervals(polys, rowBand({ ...row, dir }), obstacles),
+    );
+    let n = 0;
+    for (const seg of aisleFree(facedAisleYa(row))) {
+      n += Math.max(...free.map((f) => countInIntervals(intersectIntervals(f, [seg]), P)));
+    }
+    if (obstacles.length === 0) boundMemo.set(k, n);
+    return n;
+  };
+
   const crossBands = (lowerYa: number, upperYa: number): CrossBand[] => {
     if (crossMode === 'none') return [];
     const mk = `${key(lowerYa)}|${key(upperYa)}`;
@@ -277,7 +304,17 @@ export function createStripContext(input: StripPlanInput): StripContext {
     return v;
   };
 
-  return { input, rowDims, aisleFree, rowBand, rowFree, rowValue, crossBands, crossRings };
+  return {
+    input,
+    rowDims,
+    aisleFree,
+    rowBand,
+    rowFree,
+    rowValue,
+    rowBoundValue,
+    crossBands,
+    crossRings,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -332,8 +369,16 @@ const kindOf = (c: string | undefined): RowKind => (c === 'k' ? 'kei' : 'standar
 const stepKind = (step: Step): RowKind => (step === 'Fk' || step === 'Pk' ? 'kei' : 'standard');
 const posKey = (p: Pos): string => `${key(p.y)}|${p.s}|${p.k}|${p.tail}`;
 
+/**
+ * 動的計画法の目的：plan は実際の並べ方（列の台数は交互の向きで数える）。bound は台数の上限
+ * （列の台数は rowBoundValue。一方通行の向きに関係しない）
+ */
+type SolveMode = 'plan' | 'bound';
+
 /** 帯を積む遷移（動的計画法の両方の向きで使う） */
-function createWalker(ctx: StripContext) {
+function createWalker(ctx: StripContext, mode: SolveMode = 'plan') {
+  const value = (row: RowSpec, obstacles?: readonly Ring[]): number =>
+    mode === 'bound' ? ctx.rowBoundValue(row, obstacles) : ctx.rowValue(row, obstacles);
   const { y0, yMax, a } = ctx.input;
   const f: AisleDir = ctx.input.firstDir ?? 1;
   /** 次に置く主車路の進行方向（下から交互に f, −f, …） */
@@ -368,7 +413,7 @@ function createWalker(ctx: StripContext) {
     let loss = 0;
     let lossKei = 0;
     for (const r of rows) {
-      const d = ctx.rowValue(r) - ctx.rowValue(r, bands);
+      const d = value(r) - value(r, bands);
       loss += d;
       if (r.kind === 'kei') lossKei += d;
     }
@@ -401,14 +446,14 @@ function createWalker(ctx: StripContext) {
     const code = KIND_CODE[kind];
     if (step === 'F' || step === 'Fk') {
       if (s !== 'A' || !fits(y + D)) return null;
-      const n = ctx.rowValue({ ya: y, face: 'below', dir: lastDir(k), kind });
+      const n = value({ ya: y, face: 'below', dir: lastDir(k), kind });
       return {
         to: { y: y + D, s: 'F', k, tail: code },
         gain: { stalls: n, kei: kind === 'kei' ? n : 0, aisles: 0, rows: 1 },
       };
     }
     if ((s !== 'S' && s !== 'F') || !fits(y + D + a)) return null;
-    const n = ctx.rowValue({ ya: y, face: 'above', dir: nextDir(k), kind });
+    const n = value({ ya: y, face: 'above', dir: nextDir(k), kind });
     return {
       to: { y: y + D, s: 'P', k, tail: s === 'F' ? tail + code : code },
       gain: { stalls: n, kei: kind === 'kei' ? n : 0, aisles: 0, rows: 1 },
@@ -454,8 +499,8 @@ function createWalker(ctx: StripContext) {
 }
 
 /** 標準の列だけで、台数が最大になる並べ方（後ろ向きの動的計画法。M4 までと同じ） */
-function solveStandard(ctx: StripContext): StripPlan {
-  const w = createWalker(ctx);
+function solveStandard(ctx: StripContext, mode: SolveMode = 'plan'): StripPlan {
+  const w = createWalker(ctx, mode);
   const memo = new Map<string, { value: Value; choice: Step | 'end' } | null>();
   const best = (p: Pos): { value: Value; choice: Step | 'end' } | null => {
     const mk = posKey(p);
@@ -495,9 +540,14 @@ function solveStandard(ctx: StripContext): StripPlan {
  * 前向きの動的計画法で、標準の列だけで各状態に至る最大の台数を求め、各状態から軽の列で終える
  * 並べ方をすべて試す。上限の割合（軽 ≤ r × 総台数）を守るもののうち、台数が最大のものを選ぶ。
  * 軽の台数は終わりの部分だけで決まり、手前の台数は多いほど上限も守りやすいので、これで最適になる。
+ *
+ * mode が bound のときは、台数の上限だけを返す（strips は空）。列の台数は rowBoundValue で数え、
+ * 上限の割合は、完全評価で超えた分の軽の区画を除いたあと（capKeiStalls）の台数の上限で扱う：
+ * 標準 S 台・軽 K 台の並べ方の台数は、軽を除いたあと min(S + K, floor(S ÷ (1 − r))) を超えない
+ * （軽 ≤ r × 総台数 なので 総台数 × (1 − r) ≤ S）。軽を使わない並べ方も含めた最大を返す
  */
-function solveWithKei(ctx: StripContext, kei: KeiRowSpec): StripPlan {
-  const w = createWalker(ctx);
+function solveWithKei(ctx: StripContext, kei: KeiRowSpec, mode: SolveMode = 'plan'): StripPlan {
+  const w = createWalker(ctx, mode);
   const ratio = kei.ratio;
   // 1. 標準の列だけでたどれる状態と遷移（y の順に処理する。遷移で y は必ず増える）
   interface Node {
@@ -574,6 +624,20 @@ function solveWithKei(ctx: StripContext, kei: KeiRowSpec): StripPlan {
     }
   const keiGainMax = kei.maxRows * (Math.floor(Math.max(0, xMax - xMin) / kei.P) + 1);
   reached.sort((x, y) => y[1].value.stalls - x[1].value.stalls);
+  if (mode === 'bound') {
+    const capped = (v: Value): number =>
+      ratio >= 1
+        ? v.stalls
+        : Math.min(v.stalls, Math.floor((v.stalls - v.kei + 1e-6) / (1 - ratio)));
+    let bound = best ? best.value.stalls : 0;
+    for (const [, node] of reached) {
+      if (node.value.stalls + keiGainMax < bound) break;
+      for (const e of endings(node.p, 0, false)) {
+        bound = Math.max(bound, capped(plus(node.value, e.value)));
+      }
+    }
+    return { strips: [], stalls: bound, kei: 0, aisles: 0, rows: 0 };
+  }
   for (const [k, node] of reached) {
     if (best && node.value.stalls + keiGainMax < best.value.stalls) break;
     for (const e of endings(node.p, 0, false)) {
@@ -602,4 +666,17 @@ export function planStrips(ctx: StripContext): StripPlan {
   const kei = ctx.input.kei;
   if (!kei || kei.ratio <= 0 || kei.maxRows <= 0) return solveStandard(ctx);
   return solveWithKei(ctx, kei);
+}
+
+/**
+ * 完全評価の台数の上限（探索の枝刈りに使う。DECISIONS M5-Q2-2）。完全評価は、planStrips の並べ方を
+ * いちばん下の主車路の向き firstDir = ±1 の両方で作り、一方通行の向き付けで主車路の区間ごとに向きを
+ * 変えることがある。区画の傾きは向きで変わり、斜めの辺に沿う列の台数も変わるので、列の台数を
+ * 両方の傾きの多い方（区間ごと）で数えた動的計画法の値を上限にする。コネクタ・転回スペース・
+ * 車いす使用者用区画・軽の上限の処理は台数を増やさない。90° では planStrips の台数と同じ
+ */
+export function stripsUpperBound(ctx: StripContext): number {
+  const kei = ctx.input.kei;
+  if (!kei || kei.ratio <= 0 || kei.maxRows <= 0) return solveStandard(ctx, 'bound').stalls;
+  return solveWithKei(ctx, kei, 'bound').stalls;
 }
