@@ -23,11 +23,12 @@ import {
   buildingAxes,
   buildingEntrancePoint,
   buildingLocalYRange,
+  buildingRing,
   nearestOnBuildingOutline,
   rotationFacing,
 } from '../domain/building';
 import { entranceGeometry, roadCornerVertices } from '../domain/entrance';
-import { add, scale, sub } from '../geo/vec';
+import { add, distance, scale, sub } from '../geo/vec';
 import { useProjectStore } from '../store/projectStore';
 import { useUiStore, type Basemap } from '../store/uiStore';
 import { BASEMAP_LAYER, INITIAL_VIEW, createMapStyle } from './mapStyle';
@@ -67,6 +68,7 @@ import {
   metersPerPixel,
   outwardNormal,
   vertexLabelOutside,
+  type EdgeLabelBox,
   type EdgeSpan,
 } from './edgeLabelPlacement';
 import { signedArea } from '../geo/polygon';
@@ -95,8 +97,13 @@ function buildLabels(
   shift: EdgeLabelShift | null = null,
 ): MapLabel[] {
   const labels: MapLabel[] = [];
+  // 画面上でラベルより短い辺（取り込んだ図面の円弧を分けた辺など）には、長さのラベルを出さない。
+  // その辺の両端の頂点の角度のラベルも出さない（重なって読めなくなるため。ズームすると出る）
+  const shortEdge = (lengthM: number, box: EdgeLabelBox): boolean =>
+    shift !== null && lengthM / shift.mPerPx < box.widthPx;
   for (const e of m.edges) {
     const text = formatLength(e.lengthM);
+    if (shortEdge(e.lengthM, edgeLabelBox(text))) continue;
     const openings = shift?.openings.get(e.index) ?? [];
     const p = !shift
       ? e.mid
@@ -134,13 +141,16 @@ function buildLabels(
       const text = formatDeg(a);
       const prev = m.vertices[(i - 1 + n) % n];
       const next = m.vertices[(i + 1) % n];
+      const box = angleLabelBox(text);
+      const before = m.edges[(i - 1 + n) % n];
+      const after = m.edges[i];
+      if ((before && shortEdge(before.lengthM, box)) || (after && shortEdge(after.lengthM, box)))
+        return;
       const outside = shift?.outside === true && prev !== undefined && next !== undefined;
       labels.push({
         key: `angle-${i}`,
         lngLat: toLngLat(
-          outside
-            ? vertexLabelOutside(prev, v, next, shift.ccw, angleLabelBox(text), shift.mPerPx)
-            : v,
+          outside ? vertexLabelOutside(prev, v, next, shift.ccw, box, shift.mPerPx) : v,
           zone,
         ),
         text,
@@ -165,6 +175,44 @@ function rotateHandlePlane(b: Building) {
   const { minY, maxY } = buildingLocalYRange(b);
   const dist = maxY + Math.max(ROTATE_HANDLE_MIN_M, ROTATE_HANDLE_DEPTH_RATIO * (maxY - minY));
   return add(b.center, scale(uy, dist));
+}
+
+/** 建物の入口の辺の両端（経緯度） */
+function entranceEdgeLngLat(b: Building, zone: PlaneZone): [LngLat, LngLat] | null {
+  const ring = buildingRing(b);
+  const i = b.entrance.edgeIndex;
+  const p = ring[i];
+  const q = ring[(i + 1) % ring.length];
+  return p && q ? [toLngLat(p, zone), toLngLat(q, zone)] : null;
+}
+
+/**
+ * 建物の辺の番号のラベル（M7-1-B。パネルの「辺 1」などと同じ番号）。辺の中点から外へ少し離して置く。
+ * 画面上で番号の印より短い辺は、入口の辺を除いて出さない（円弧を分けた辺などで重ならないように）
+ */
+function buildingEdgeLabels(b: Building, zone: PlaneZone, mPerPx: number): MapLabel[] {
+  const ring = buildingRing(b);
+  const ccw = signedArea(ring) > 0;
+  const n = ring.length;
+  const out: MapLabel[] = [];
+  for (let i = 0; i < n; i++) {
+    const p = ring[i];
+    const q = ring[(i + 1) % n];
+    if (!p || !q) continue;
+    const text = `辺 ${i + 1}`;
+    const box = edgeLabelBox(text);
+    const isEntrance = i === b.entrance.edgeIndex;
+    if (!isEntrance && distance(p, q) / mPerPx < box.widthPx) continue;
+    const mid = scale(add(p, q), 0.5);
+    const off = (UI.labelGapPx + box.heightPx / 2) * mPerPx;
+    out.push({
+      key: `bedge-${i}`,
+      lngLat: toLngLat(add(mid, scale(outwardNormal(p, q, ccw), off)), zone),
+      text,
+      className: `building-edge${isEntrance ? ' entrance' : ''}`,
+    });
+  }
+  return out;
 }
 
 /** 地図のラベルの建物の大きさ（長方形は間口×奥行き、多角形は面積） */
@@ -231,6 +279,7 @@ export function MapView() {
   const showBuildable = useUiStore((s) => s.showBuildable);
   const showLayout = useUiStore((s) => s.showLayout);
   const selection = useUiStore((s) => s.selection);
+  const entranceEdgeFocus = useUiStore((s) => s.entranceEdgeFocus);
   const site = useProjectStore((s) => s.project.site);
   const building = useProjectStore((s) => s.project.building);
   const entrances = useProjectStore((s) => s.project.entrances);
@@ -537,6 +586,9 @@ export function MapView() {
         text: buildingLabel(building),
         className: 'building',
       });
+      // 建物を選んでいるとき・パネルで入口の辺を選んでいるときは、建物の辺の番号を出す（M7-1-B）
+      if (shift && (selection?.kind === 'building' || entranceEdgeFocus))
+        labels.push(...buildingEdgeLabels(building, site.epsgZone, shift.mPerPx));
     }
     layer.update(labels);
   }, [
@@ -550,6 +602,8 @@ export function MapView() {
     zoom,
     stallNumbersShown,
     layoutOnMap,
+    selection,
+    entranceEdgeFocus,
   ]);
 
   // 重ね表示（配置可能領域・セットバック・建物・出入口）
@@ -565,6 +619,7 @@ export function MapView() {
         building: null,
         buildingSelected: false,
         buildingEntrance: null,
+        buildingEntranceEdge: null,
         corners: [],
         entrances: [],
         showBuildable,
@@ -585,6 +640,7 @@ export function MapView() {
       building: buildable.building ? ringsToLngLat([buildable.building], z) : null,
       buildingSelected: selection?.kind === 'building',
       buildingEntrance: building ? toLngLat(buildingEntrancePoint(building), z) : null,
+      buildingEntranceEdge: building && entranceEdgeFocus ? entranceEdgeLngLat(building, z) : null,
       corners: [
         ...roadCornerVertices(
           site.boundary.outer,
@@ -638,6 +694,7 @@ export function MapView() {
     showLayout,
     faded,
     selection,
+    entranceEdgeFocus,
   ]);
 
   // 区画の番号（ズームしたときだけ、画面に見えている区画に出す）

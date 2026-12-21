@@ -1,0 +1,2 @@
+# テスト用の DXF は、改行（CRLF）と文字コード（Shift_JIS）をそのまま保つ
+tests/fixtures/dxf/*.dxf -text

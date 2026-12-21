@@ -44,6 +44,16 @@ export type ZoneSource = Project['zoneSource'];
 /** 敷地の頂点数の下限 */
 export const MIN_SITE_VERTICES = 3;
 
+/**
+ * 図面（DXF）の取り込みで置き換えるもの（DECISIONS M7-E：割り当てた種類だけを置き換える）。
+ * 座標は site があればその系、なければ今の敷地の系の平面直角座標
+ */
+export interface ImportPayload {
+  site?: { outer: Ring; zone: PlaneZone; zoneSource: ZoneSource };
+  building?: Building;
+  exclusions?: Exclusion[];
+}
+
 /** 敷地の編集の結果。removedEntrances は付け替えられずに消えた出入口の数 */
 export type SiteEditResult = { ok: false } | { ok: true; removedEntrances: number };
 
@@ -94,6 +104,9 @@ export interface ProjectState {
   setFeeCharged: (fee: boolean) => void;
   /** 探索する駐車角度（90・60・45 の順にそろえる） */
   setStallAngles: (angles: readonly StallAngle[]) => void;
+
+  /** 図面（DXF）から取り込む。1 回の Undo で戻せる */
+  applyImport: (p: ImportPayload) => void;
 
   setBuilding: (b: Building | null) => void;
   updateBuilding: (patch: Partial<Building>) => void;
@@ -154,6 +167,31 @@ function copyBuilding(b: Building): Building {
     entrance: { ...b.entrance },
     walkwayM: { ...b.walkwayM },
   };
+}
+
+/**
+ * 新しい敷地にする（頂点列は反時計回りにそろえる）。道路の辺・出入口・「交差点」の印は消す。
+ * 建物と除外エリアは残し、系が変われば変換する
+ */
+function replaceSite(p: Project, outer: Ring, zone: PlaneZone, zoneSource: ZoneSource): void {
+  const ring = ensureCCW(outer);
+  const prev = p.site;
+  if (prev) {
+    const from = prev.epsgZone;
+    if (from !== zone) {
+      // 建物と除外エリアを新しい系の座標にする
+      if (p.building) p.building = reprojectBuilding(p.building, from, zone);
+      for (const x of p.exclusions) x.polygon = reprojectRing(x.polygon, from, zone);
+    }
+    prev.boundary = { outer: copyRing(ring), holes: [] };
+    prev.epsgZone = zone;
+    prev.roadEdges = [];
+    prev.intersectionVertices = [];
+  } else {
+    p.site = createSite(copyRing(ring), zone);
+  }
+  p.entrances = [];
+  p.zoneSource = zoneSource;
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -305,27 +343,17 @@ export const useProjectStore = create<ProjectState>()(
       },
 
       setSiteOuter: (outer, zone, zoneSource) =>
+        set((s) => replaceSite(s.project, outer, zone, zoneSource)),
+
+      applyImport: (p) =>
         set((s) => {
-          const ring = ensureCCW(outer);
-          const prev = s.project.site;
-          if (prev) {
-            const from = prev.epsgZone;
-            if (from !== zone) {
-              // 建物と除外エリアを新しい系の座標にする
-              if (s.project.building)
-                s.project.building = reprojectBuilding(s.project.building, from, zone);
-              for (const x of s.project.exclusions)
-                x.polygon = reprojectRing(x.polygon, from, zone);
-            }
-            prev.boundary = { outer: ring, holes: [] };
-            prev.epsgZone = zone;
-            prev.roadEdges = [];
-            prev.intersectionVertices = [];
-          } else {
-            s.project.site = createSite(ring, zone);
-          }
-          s.project.entrances = [];
-          s.project.zoneSource = zoneSource;
+          if (p.site) replaceSite(s.project, p.site.outer, p.site.zone, p.site.zoneSource);
+          if (p.building) s.project.building = copyBuilding(p.building);
+          if (p.exclusions)
+            s.project.exclusions = p.exclusions.map((x) => ({
+              id: x.id,
+              polygon: copyRing(ensureCCW(x.polygon)),
+            }));
         }),
 
       editSiteOuter: (outer) => replaceOuter(outer),

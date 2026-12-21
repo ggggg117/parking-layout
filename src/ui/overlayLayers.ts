@@ -26,6 +26,8 @@ export interface OverlayData {
   /** 建物を選択している（輪郭を強調する） */
   buildingSelected: boolean;
   buildingEntrance: LngLat | null;
+  /** 強調する建物の入口の辺（パネルで入口の辺を選んでいるとき。M7-1-B） */
+  buildingEntranceEdge: [LngLat, LngLat] | null;
   /** 出入口の角（交差点の側端・道路の曲がり角）とみなす頂点 */
   corners: LngLat[];
   /** 出入口の開口（線分）と種類 */
@@ -75,6 +77,8 @@ export const OVERLAY_COLORS = {
   arrow: '#2f9e44',
   turnaround: '#f08c00',
   cornerCut: '#e03131',
+  /** 建物の辺の番号と、強調する入口の辺（敷地の辺のラベルのオレンジと見分ける。styles.css の .map-label.building-edge） */
+  buildingEdge: '#0b7285',
 } as const;
 
 /** 建物のレイヤーの id（ドラッグの判定に使う） */
@@ -91,6 +95,7 @@ const SOURCES = [
   'pl-walkway',
   'pl-building',
   'pl-building-entrance',
+  'pl-building-edge',
   'pl-entrances',
   'pl-corners',
   'pl-aisles',
@@ -283,6 +288,13 @@ export class OverlayLayers {
       paint: { 'line-color': '#212529', 'line-width': 2 },
     });
     add({
+      id: 'pl-building-edge',
+      type: 'line',
+      source: 'pl-building-edge',
+      layout: { 'line-cap': 'round' },
+      paint: { 'line-color': OVERLAY_COLORS.buildingEdge, 'line-width': 7, 'line-opacity': 0.9 },
+    });
+    add({
       id: 'pl-building-entrance',
       type: 'circle',
       source: 'pl-building-entrance',
@@ -386,6 +398,18 @@ export class OverlayLayers {
               type: 'Feature',
               properties: {},
               geometry: { type: 'Point', coordinates: d.buildingEntrance },
+            },
+          ]
+        : [],
+    });
+    this.setData('pl-building-edge', {
+      type: 'FeatureCollection',
+      features: d.buildingEntranceEdge
+        ? [
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: { type: 'LineString', coordinates: d.buildingEntranceEdge },
             },
           ]
         : [],

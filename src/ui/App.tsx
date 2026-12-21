@@ -13,6 +13,7 @@ import { useEditKeys } from './useEditKeys';
 import { Disclaimer } from './Disclaimer';
 import { UpdateBanner } from './UpdateBanner';
 import { useUpdateCheck } from './useUpdateCheck';
+import { ImportDialog } from './ImportDialog';
 
 export function App() {
   useAutoSearch();
@@ -36,6 +37,7 @@ export function App() {
         </aside>
       </main>
       <Disclaimer />
+      <ImportDialog />
     </div>
   );
 }

@@ -699,3 +699,224 @@ table.grid.form th.changed {
   font-size: 12px;
   color: #33597a;
 }
+
+/* 図面（DXF）の読み込みのダイアログ（M7-2） */
+.import-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.import-dialog {
+  background: var(--bg);
+  border-radius: 8px;
+  width: min(760px, 96vw);
+  max-height: 94vh;
+  overflow: auto;
+  padding: 12px 16px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25);
+}
+
+.import-header {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.import-header h2 {
+  margin: 0 0 4px;
+  font-size: 17px;
+}
+
+.import-file {
+  word-break: break-all;
+}
+
+.import-section h3 {
+  font-size: 14px;
+  margin: 12px 0 4px;
+}
+
+.import-radio label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0;
+}
+
+.import-indent {
+  margin-left: 22px;
+}
+
+.import-preview {
+  width: 100%;
+  height: 280px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fcfcfd;
+}
+
+.pv-line {
+  fill: none;
+  stroke: #adb5bd;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.pv-text {
+  fill: #868e96;
+  opacity: 0.7;
+}
+
+.pv-shape {
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  cursor: pointer;
+}
+
+.pv-shape.selected {
+  stroke-width: 4;
+}
+
+.pv-site,
+.legend.pv-site {
+  fill: rgba(11, 92, 173, 0.12);
+  stroke: #0b5cad;
+  background: rgba(11, 92, 173, 0.25);
+  border-color: #0b5cad;
+}
+
+.pv-building,
+.legend.pv-building {
+  fill: rgba(232, 89, 12, 0.25);
+  stroke: #e8590c;
+  background: rgba(232, 89, 12, 0.35);
+  border-color: #e8590c;
+}
+
+.pv-exclusion,
+.legend.pv-exclusion {
+  fill: rgba(73, 80, 87, 0.25);
+  stroke: #495057;
+  background: rgba(73, 80, 87, 0.35);
+  border-color: #495057;
+}
+
+.pv-unused,
+.legend.pv-unused {
+  fill: transparent;
+  stroke: #ced4da;
+  background: transparent;
+  border-color: #ced4da;
+}
+
+.pv-issue path {
+  fill: none;
+  stroke: #e03131;
+  stroke-width: 4;
+  vector-effect: non-scaling-stroke;
+}
+
+.pv-issue circle {
+  fill: none;
+  stroke: #e03131;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.legend {
+  display: inline-block;
+  width: 14px;
+  height: 10px;
+  border: 1.5px solid;
+  border-radius: 2px;
+  margin: 0 4px 0 10px;
+  vertical-align: middle;
+}
+
+.import-legend .legend:first-child {
+  margin-left: 0;
+}
+
+.import-selected {
+  margin-top: 6px;
+}
+
+.swatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  vertical-align: middle;
+}
+
+table.grid td.wrap {
+  white-space: normal;
+}
+
+table.grid td.num-cell {
+  text-align: right;
+}
+
+.import-issue-counts {
+  margin: 4px 0;
+  padding-left: 20px;
+}
+
+.import-issue-list {
+  max-height: 180px;
+  overflow: auto;
+  padding-left: 24px;
+}
+
+.link-btn {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--primary);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.link-btn.on {
+  color: #e03131;
+  font-weight: 600;
+}
+
+.import-actions {
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+@media (max-width: 800px) {
+  .import-dialog {
+    width: 100vw;
+    max-height: none;
+    height: 100%;
+    border-radius: 0;
+  }
+
+  .import-preview {
+    height: 220px;
+  }
+}
+
+/* 建物の辺の番号（M7-1-B）：敷地の辺の長さのラベル（オレンジの枠）と見分けるため、青緑にする */
+.map-label.building-edge {
+  background: rgb(255 255 255 / 92%);
+  color: #0b7285;
+  border: 1.5px solid #0b7285;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.map-label.building-edge.entrance {
+  background: #0b7285;
+  color: #fff;
+}
