@@ -57,6 +57,7 @@ function BuildingPanel() {
   const b = useProjectStore((s) => s.project.building);
   const update = useProjectStore((s) => s.updateBuilding);
   const setBuilding = useProjectStore((s) => s.setBuilding);
+  const setEdgeFocus = useUiStore((s) => s.setEntranceEdgeFocus);
   if (!site) return null;
 
   const ring = b ? buildingRing(b) : [];
@@ -139,6 +140,8 @@ function BuildingPanel() {
                   <select
                     aria-label="建物の入口の辺"
                     value={entranceEdge}
+                    onFocus={() => setEdgeFocus(true)}
+                    onBlur={() => setEdgeFocus(false)}
                     onChange={(e) =>
                       // 外形はそのまま。入口の辺が替わると、間口（入口の辺の長さ）と歩行帯の面が替わる
                       update({ entrance: { edgeIndex: Number(e.target.value), t: 0.5 } })
@@ -154,7 +157,7 @@ function BuildingPanel() {
               </tr>
               <tr>
                 <th>入口の位置（辺の始点から）[m]</th>
-                <td>
+                <td onFocus={() => setEdgeFocus(true)} onBlur={() => setEdgeFocus(false)}>
                   <NumberField
                     value={b.entrance.t * entranceLen}
                     digits={2}
@@ -219,7 +222,7 @@ function BuildingPanel() {
             のハンドルをドラッグして回転できます。黄色の点が入口で、ドラッグして外形の辺に沿って動かせます。入口のある辺が正面で、外向きの向きが正面と
             {BUILDING_GEOMETRY.frontMaxDeg}° 以内の辺も正面、{BUILDING_GEOMETRY.backMinDeg}°
             以上の辺は背面、ほかは左右の歩行帯の幅になります。案を地図に表示しているあいだは、建物をクリック（タップ）して選んだときだけハンドルを出します（Esc
-            キーか、ほかの場所のクリックで選択を外します）。
+            キーか、ほかの場所のクリックで選択を外します）。建物を選んでいるときと、「入口の辺」「入口の位置」を入力しているときは、地図に建物の辺の番号（青緑）を出し、入力中は入口の辺を太く示します。
           </p>
         </>
       )}

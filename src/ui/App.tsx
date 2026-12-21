@@ -11,12 +11,17 @@ import { ExportPanel } from './ExportPanel';
 import { useAutoSearch } from './useAutoSearch';
 import { useEditKeys } from './useEditKeys';
 import { Disclaimer } from './Disclaimer';
+import { UpdateBanner } from './UpdateBanner';
+import { useUpdateCheck } from './useUpdateCheck';
+import { ImportDialog } from './ImportDialog';
 
 export function App() {
   useAutoSearch();
   useEditKeys();
+  useUpdateCheck();
   return (
     <div className="app">
+      <UpdateBanner />
       <main className="main">
         <MapView />
         <aside className="panel" aria-label="入力パネル">
@@ -32,6 +37,7 @@ export function App() {
         </aside>
       </main>
       <Disclaimer />
+      <ImportDialog />
     </div>
   );
 }

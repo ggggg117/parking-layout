@@ -39,6 +39,8 @@ export interface UiState {
   multiSelect: boolean;
   /** 地図を敷地へ寄せる要求（プロジェクトを開いたとき。増えるたびに寄せる） */
   fitSeq: number;
+  /** パネルで建物の入口の辺・位置を選んでいる（地図に建物の辺の番号を出し、入口の辺を強調する） */
+  entranceEdgeFocus: boolean;
   setBasemap: (b: Basemap) => void;
   setDrawMode: (m: DrawMode) => void;
   setDrawTarget: (t: DrawTarget) => void;
@@ -53,6 +55,7 @@ export interface UiState {
   setMapCenter: (c: LngLat) => void;
   setMultiSelect: (v: boolean) => void;
   requestFit: () => void;
+  setEntranceEdgeFocus: (v: boolean) => void;
 }
 
 export const useUiStore = create<UiState>()((set) => ({
@@ -70,6 +73,7 @@ export const useUiStore = create<UiState>()((set) => ({
   mapCenter: [139.7671, 35.6812],
   multiSelect: false,
   fitSeq: 0,
+  entranceEdgeFocus: false,
   setBasemap: (basemap) => set({ basemap }),
   setDrawMode: (drawMode) => set({ drawMode }),
   setDrawTarget: (drawTarget) => set({ drawTarget }),
@@ -84,4 +88,5 @@ export const useUiStore = create<UiState>()((set) => ({
   setMapCenter: (mapCenter) => set({ mapCenter }),
   setMultiSelect: (multiSelect) => set({ multiSelect }),
   requestFit: () => set((s) => ({ fitSeq: s.fitSeq + 1 })),
+  setEntranceEdgeFocus: (entranceEdgeFocus) => set({ entranceEdgeFocus }),
 }));

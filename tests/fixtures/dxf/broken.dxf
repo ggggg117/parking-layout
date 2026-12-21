@@ -1,0 +1,496 @@
+  0
+SECTION
+  2
+HEADER
+  9
+$ACADVER
+  1
+AC1015
+  9
+$INSUNITS
+ 70
+6
+  0
+ENDSEC
+  0
+SECTION
+  2
+TABLES
+  0
+TABLE
+  2
+LAYER
+ 70
+8
+  0
+LAYER
+  2
+SITE
+ 70
+0
+ 62
+7
+  6
+CONTINUOUS
+  0
+LAYER
+  2
+OPEN
+ 70
+0
+ 62
+7
+  6
+CONTINUOUS
+  0
+LAYER
+  2
+BOWTIE
+ 70
+0
+ 62
+7
+  6
+CONTINUOUS
+  0
+LAYER
+  2
+TEE
+ 70
+0
+ 62
+7
+  6
+CONTINUOUS
+  0
+LAYER
+  2
+FLAT
+ 70
+0
+ 62
+7
+  6
+CONTINUOUS
+  0
+LAYER
+  2
+CURVE
+ 70
+0
+ 62
+7
+  6
+CONTINUOUS
+  0
+LAYER
+  2
+3D
+ 70
+0
+ 62
+7
+  6
+CONTINUOUS
+  0
+LAYER
+  2
+DUP
+ 70
+0
+ 62
+7
+  6
+CONTINUOUS
+  0
+ENDTAB
+  0
+ENDSEC
+  0
+SECTION
+  2
+BLOCKS
+  0
+ENDSEC
+  0
+SECTION
+  2
+ENTITIES
+  0
+LWPOLYLINE
+  5
+101
+  8
+SITE
+100
+AcDbEntity
+100
+AcDbPolyline
+ 90
+4
+ 70
+1
+ 43
+0
+ 10
+0
+ 20
+0
+ 10
+40
+ 20
+0
+ 10
+40
+ 20
+30
+ 10
+0
+ 20
+30
+  0
+LWPOLYLINE
+  5
+102
+  8
+OPEN
+100
+AcDbEntity
+100
+AcDbPolyline
+ 90
+5
+ 70
+0
+ 43
+0
+ 10
+50
+ 20
+0
+ 10
+60
+ 20
+0
+ 10
+60
+ 20
+10
+ 10
+50
+ 20
+10
+ 10
+50
+ 20
+0.005
+  0
+LWPOLYLINE
+  5
+103
+  8
+BOWTIE
+100
+AcDbEntity
+100
+AcDbPolyline
+ 90
+4
+ 70
+1
+ 43
+0
+ 10
+70
+ 20
+0
+ 10
+80
+ 20
+10
+ 10
+80
+ 20
+0
+ 10
+70
+ 20
+10
+  0
+LINE
+  5
+104
+  8
+TEE
+ 10
+10
+ 20
+40
+ 30
+0
+ 11
+0
+ 21
+40
+ 31
+0
+  0
+LINE
+  5
+105
+  8
+TEE
+ 10
+10
+ 20
+40
+ 30
+0
+ 11
+20
+ 21
+40
+ 31
+0
+  0
+LINE
+  5
+106
+  8
+TEE
+ 10
+10
+ 20
+40
+ 30
+0
+ 11
+10
+ 21
+50
+ 31
+0
+  0
+LWPOLYLINE
+  5
+107
+  8
+FLAT
+100
+AcDbEntity
+100
+AcDbPolyline
+ 90
+3
+ 70
+1
+ 43
+0
+ 10
+0
+ 20
+60
+ 10
+10
+ 20
+60
+ 10
+20
+ 20
+60
+  0
+SPLINE
+  5
+108
+  8
+CURVE
+ 70
+8
+ 71
+3
+ 72
+8
+ 73
+4
+ 10
+30
+ 20
+60
+ 30
+0
+ 10
+35
+ 20
+65
+ 30
+0
+ 10
+40
+ 20
+60
+ 30
+0
+ 10
+45
+ 20
+65
+ 30
+0
+  0
+POLYLINE
+  5
+109
+  8
+3D
+ 66
+1
+ 10
+0
+ 20
+0
+ 30
+0
+ 70
+8
+  0
+VERTEX
+  5
+10A
+  8
+3D
+ 10
+50
+ 20
+40
+ 30
+0
+ 70
+32
+  0
+VERTEX
+  5
+10B
+  8
+3D
+ 10
+60
+ 20
+40
+ 30
+1
+ 70
+32
+  0
+VERTEX
+  5
+10C
+  8
+3D
+ 10
+60
+ 20
+50
+ 30
+2
+ 70
+32
+  0
+SEQEND
+  5
+10D
+  8
+3D
+  0
+LINE
+  5
+10E
+  8
+DUP
+ 10
+50
+ 20
+60
+ 30
+0
+ 11
+55
+ 21
+60
+ 31
+0
+  0
+LINE
+  5
+10F
+  8
+DUP
+ 10
+55
+ 20
+60
+ 30
+0
+ 11
+55
+ 21
+65
+ 31
+0
+  0
+LINE
+  5
+110
+  8
+DUP
+ 10
+55
+ 20
+65
+ 30
+0
+ 11
+50
+ 21
+65
+ 31
+0
+  0
+LINE
+  5
+111
+  8
+DUP
+ 10
+50
+ 20
+65
+ 30
+0
+ 11
+50
+ 21
+60
+ 31
+0
+  0
+LINE
+  5
+112
+  8
+DUP
+ 10
+55
+ 20
+60
+ 30
+0
+ 11
+50
+ 21
+60
+ 31
+0
+  0
+ENDSEC
+  0
+EOF

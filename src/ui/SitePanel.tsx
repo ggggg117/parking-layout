@@ -3,7 +3,7 @@
  * セットバック、有料／無料、数値での作図。
  */
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ZONES, nearestZoneByOrigin, ringToPlane, zoneLabel } from '../geo/projection';
 import { siteMetrics } from '../geo/siteMetrics';
 import { isPlaneZone } from '../geo/projection';
@@ -22,6 +22,7 @@ import {
 import { toggleRoadEdge } from './inputActions';
 import { useStandards } from './derived';
 import { roadCornerVertices } from '../domain/entrance';
+import { openDxfFile } from './importActions';
 
 function ZoneBlock() {
   const site = useProjectStore((s) => s.project.site);
@@ -378,6 +379,30 @@ function NumericDraw() {
   );
 }
 
+/** 図面（DXF）を読み込むボタン（ファイルを選ぶと取り込みのダイアログを開く） */
+function DxfImportButton({ disabled }: { disabled: boolean }) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <button type="button" disabled={disabled} onClick={() => input.current?.click()}>
+        図面（DXF）を読み込む
+      </button>
+      <input
+        ref={input}
+        type="file"
+        accept=".dxf,.DXF"
+        hidden
+        data-testid="dxf-file-input"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) void openDxfFile(f);
+        }}
+      />
+    </>
+  );
+}
+
 export function SitePanel() {
   const site = useProjectStore((s) => s.project.site);
   const drawMode = useUiStore((s) => s.drawMode);
@@ -408,6 +433,7 @@ export function SitePanel() {
             敷地を消す
           </button>
         )}
+        <DxfImportButton disabled={drawMode === 'drawing'} />
       </div>
       {notice && (
         <p className="warn small" role="alert">
