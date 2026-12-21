@@ -20,5 +20,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "tests/unit", "tests/property", "bench"]
+  "include": ["src", "tests/unit", "tests/property", "bench", "scripts/gas"]
 }

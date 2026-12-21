@@ -23,6 +23,7 @@ import { currentEffectivePlan } from './effectivePlans';
 import { registeredMap } from './mapRegistry';
 import { GSI_ATTRIBUTION_TEXT } from './mapStyle';
 import { cancelDrawing } from './siteActions';
+import { pdfFontUrl } from '../platform/pdfFont';
 
 export interface ExportFile {
   blob: Blob;
@@ -146,7 +147,7 @@ export async function pdfFile(now: Date, preferred: PdfScale): Promise<ExportFil
       summary: summaryRows(d.plan, currentStandards(), d.project.building !== null),
       warnings: d.plan.warnings,
     },
-    import.meta.env.BASE_URL,
+    pdfFontUrl(),
   );
   return { blob, name: exportFileName(now, 'pdf', [`plan${d.rank}`, `1-${scale}`]) };
 }

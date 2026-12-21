@@ -1,4 +1,4 @@
-# プルリクエストごとに、型検査・lint・書式・単体テスト・ビルド・E2E を実行する。
+# プルリクエストごとに、型検査・lint・書式・単体テスト・ビルド・E2E（GAS 版を含む）を実行する。
 name: CI
 
 on:
@@ -39,3 +39,5 @@ jobs:
       - run: npx playwright install --with-deps chromium
       # ビルド結果（vite preview）に対して実行する。地理院のタイルと逆ジオコーダはテスト内で差し替える
       - run: npm run test:e2e:preview
+      # GAS 版：貼り付け用ファイルを、Apps Script を模したサーバーで開く（scripts/gas/mockServer.ts）
+      - run: npm run test:e2e:gas

@@ -1,5 +1,5 @@
 /**
- * ブラウザの Worker を Comlink でつなぐ（Vite が worker.ts を別のチャンクにする）。
+ * ブラウザの Worker を Comlink でつなぐ。Worker の作り方は配信先で替える（src/platform/searchWorker）。
  *
  * Worker のスクリプトを読み込めないときや、Worker の中で処理されていない例外が起きたとき、Comlink は返事を
  * 待ち続ける。そこで Worker の error・messageerror を受けて、返事を待っている呼び出しを WorkerFailure で
@@ -7,6 +7,7 @@
  */
 
 import * as Comlink from 'comlink';
+import { createSearchWorker } from '../platform/searchWorker';
 import { WorkerFailure, type WorkerHandle } from './searchClient';
 import type { SearchWorkerApi } from './worker';
 
@@ -20,10 +21,7 @@ export function describeWorkerError(e: Event): string {
 }
 
 export function connectBrowserWorker(): WorkerHandle {
-  const worker = new Worker(new URL('./worker.ts', import.meta.url), {
-    type: 'module',
-    name: 'parking-search',
-  });
+  const worker = createSearchWorker();
   const api = Comlink.wrap<SearchWorkerApi>(worker);
   const failed = new Promise<never>((_, reject) => {
     worker.addEventListener('error', (e) => {
