@@ -23,6 +23,7 @@ import { useImportStore, type ImportSession } from '../store/importStore';
 import { aciColor } from './aciColor';
 import { useStandards } from './derived';
 import { formatArea, formatLength } from './format';
+import { startAlignment } from './alignActions';
 import { applyDxfImport, currentPlan, replaceTexts } from './importActions';
 
 const UNIT_LABEL: Readonly<Record<LengthUnit, string>> = { mm: 'mm', cm: 'cm', m: 'm' };
@@ -229,11 +230,12 @@ function CoordBlock({ s, plan }: { s: ImportSession; plan: ImportPlan }) {
             checked={s.coordMode === 'local'}
             onChange={() => update({ coordMode: 'local' })}
           />
-          独自の座標（今の敷地、なければ地図の中心に置く）
+          独自の座標（地図の上で位置を合わせる）
         </label>
         {s.coordMode === 'local' && (
           <p className="muted small import-indent">
-            図形の中心を今の敷地の重心（敷地がなければ地図の中心）に合わせて置きます。向きは図面のままです。
+            図形の中心を今の敷地の重心（敷地がなければ地図の中心）に置いてから、空中写真の上で移動・回転・2
+            点合わせをして「確定」します。
           </p>
         )}
       </div>
@@ -514,14 +516,24 @@ function DialogBody({ s }: { s: ImportSession }) {
   const { build, plan } = r;
   const replaces = replaceTexts(plan);
   const blocked = plan.blockers.length > 0;
+  const local = plan.placement.mode === 'local';
+  const confirmShown = s.confirming && replaces.length > 0;
+  // 独自の座標の図面は、位置合わせ（M7-3）に進み、そこで「確定」して取り込む
   const doImport = (): void => {
     if (replaces.length > 0 && !s.confirming) {
       update({ confirming: true });
       return;
     }
-    const err = applyDxfImport(std);
+    const err = local ? startAlignment() : applyDxfImport(std);
     if (err) update({ confirming: false });
   };
+  const primaryLabel = local
+    ? confirmShown
+      ? '置き換えて位置合わせに進む'
+      : '位置合わせに進む'
+    : confirmShown
+      ? '置き換えて取り込む'
+      : '取り込む';
 
   return (
     <>
@@ -558,9 +570,9 @@ function DialogBody({ s }: { s: ImportSession }) {
         <IssueList s={s} build={build} />
       </Section>
       <SummaryBlock plan={plan} />
-      {s.confirming && replaces.length > 0 && (
+      {confirmShown && (
         <div className="warn small" role="alert" data-testid="import-confirm">
-          次のものを、図面のもので置き換えます：
+          {local ? '位置合わせのあと「確定」すると、' : '取り込むと、'}次のようになります：
           <ul>
             {replaces.map((t) => (
               <li key={t}>{t}</li>
@@ -570,7 +582,7 @@ function DialogBody({ s }: { s: ImportSession }) {
       )}
       <div className="row gap import-actions">
         <button type="button" className="primary" disabled={blocked} onClick={doImport}>
-          {s.confirming && replaces.length > 0 ? '置き換えて取り込む' : '取り込む'}
+          {primaryLabel}
         </button>
         {s.confirming ? (
           <button type="button" onClick={() => update({ confirming: false })}>
@@ -588,15 +600,17 @@ function DialogBody({ s }: { s: ImportSession }) {
 export function ImportDialog() {
   const session = useImportStore((st) => st.session);
   const close = useImportStore((st) => st.close);
+  // 位置合わせのあいだ（M7-3）はダイアログを出さない（地図の下のツールバーで操作する）
+  const dialogShown = session !== null && session.align === null;
   useEffect(() => {
-    if (!session) return;
+    if (!dialogShown) return;
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') close();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [session, close]);
-  if (!session) return null;
+  }, [dialogShown, close]);
+  if (!session || !dialogShown) return null;
   return (
     <div className="import-backdrop">
       <div

@@ -6,7 +6,8 @@
 import { IMPORT, type LengthUnit } from '../config/import';
 import type { Standards } from '../config/standards';
 import { createPolygonBuilding } from '../domain/building';
-import type { Exclusion, PlaneZone } from '../domain/types';
+import type { Project } from '../domain/project';
+import type { Exclusion, PlaneZone, Ring } from '../domain/types';
 import { nearestZoneByOrigin } from '../geo/projection';
 import { defaultLayerAssignment, type Assignment } from '../import/assign';
 import {
@@ -66,6 +67,7 @@ export function createSession(fileName: string, bytes: Uint8Array): ImportSessio
     selectedShapeId: null,
     highlightIssue: null,
     confirming: false,
+    align: null,
   };
   if (!read.ok) return base;
   const { doc, headerUnit } = read.file;
@@ -122,33 +124,51 @@ export function currentPlan(s: ImportSession): { build: DrawingBuild; plan: Impo
   return { build, plan };
 }
 
-/** 置き換えるものの説明（なければ空） */
+/**
+ * 置き換えるものの説明（なければ空）。除外エリアは、今のものを何件消すかを出す（M7-2 の確認での追加）
+ */
 export function replaceTexts(plan: ImportPlan): string[] {
   const out: string[] = [];
-  if (plan.replaces.site) out.push('今の敷地（道路の辺・出入口の指定は消えます）');
-  if (plan.replaces.building) out.push('今の建物');
-  if (plan.replaces.exclusions > 0) out.push(`今の除外エリア ${plan.replaces.exclusions} か所`);
+  if (plan.replaces.site)
+    out.push('今の敷地は、図面の敷地に置き換わります（道路の辺・出入口の指定は消えます）。');
+  if (plan.replaces.building) out.push('今の建物は、図面の建物に置き換わります。');
+  if (plan.replaces.exclusions > 0)
+    out.push(
+      `今の除外エリア ${plan.replaces.exclusions} 件は削除されます（図面の除外エリア ${plan.groups.exclusion.length} 件を取り込みます）。`,
+    );
   return out;
 }
 
-/** 取り込む。取り込めなければ理由を返す */
-export function applyDxfImport(std: Standards): string | null {
-  const session = useImportStore.getState().session;
-  if (!session) return '読み込んだ図面がありません。';
-  const r = currentPlan(session);
-  if (!r) return '図面を読めませんでした。';
-  const { plan } = r;
-  if (plan.blockers.length > 0) return '取り込めない状態です。';
+/** 置いた図形（系の平面直角座標、反時計回り） */
+export interface PlacedShapes {
+  site: Ring | null;
+  building: Ring | null;
+  exclusions: Ring[];
+}
+
+export interface CommitZone {
+  zone: PlaneZone;
+  zoneSource: Project['zoneSource'];
+  /** 取り込んだあと、系番号を国土地理院の逆ジオコーダで判定し直す */
+  detect: boolean;
+}
+
+/** 置いた図形をプロジェクトに書き込む（1 回の Undo で戻る）。ダイアログ・位置合わせを閉じる */
+export function commitImport(
+  plan: ImportPlan,
+  placed: PlacedShapes,
+  z: CommitZone,
+  std: Standards,
+): void {
   const st = useProjectStore.getState();
   const payload: ImportPayload = {};
-  if (plan.placed.site)
-    payload.site = { outer: plan.placed.site, zone: plan.targetZone, zoneSource: plan.zoneSource };
-  if (plan.placed.building) {
+  if (placed.site) payload.site = { outer: placed.site, zone: z.zone, zoneSource: z.zoneSource };
+  if (placed.building) {
     const walkwayM = st.project.building?.walkwayM ?? std.defaults.walkwayM;
-    payload.building = createPolygonBuilding(plan.placed.building, walkwayM);
+    payload.building = createPolygonBuilding(placed.building, walkwayM);
   }
   if (plan.groups.exclusion.length > 0) {
-    payload.exclusions = plan.placed.exclusions.map((polygon): Exclusion => ({
+    payload.exclusions = placed.exclusions.map((polygon): Exclusion => ({
       id: crypto.randomUUID(),
       polygon,
     }));
@@ -162,13 +182,28 @@ export function applyDxfImport(std: Standards): string | null {
     ui.setDrawMode('editing');
     ui.setZoneDetection({ status: 'idle', result: null });
   }
-  ui.setNotice(
-    plan.placement.mode === 'local'
-      ? '図面を取り込みました。独自の座標の図面なので、今の敷地（なければ地図の中心）に中心を合わせ、向きは図面のまま置きました。'
-      : null,
-  );
+  ui.setNotice(null);
   ui.requestFit();
   useImportStore.getState().close();
-  if (plan.detectZone) void runZoneDetection();
+  if (z.detect) void runZoneDetection();
+}
+
+/**
+ * ダイアログの設定のまま取り込む（平面直角座標の図面。独自の座標の図面は位置合わせ（alignActions）を通す）。
+ * 取り込めなければ理由を返す
+ */
+export function applyDxfImport(std: Standards): string | null {
+  const session = useImportStore.getState().session;
+  if (!session) return '読み込んだ図面がありません。';
+  const r = currentPlan(session);
+  if (!r) return '図面を読めませんでした。';
+  const { plan } = r;
+  if (plan.blockers.length > 0) return '取り込めない状態です。';
+  commitImport(
+    plan,
+    plan.placed,
+    { zone: plan.targetZone, zoneSource: plan.zoneSource, detect: plan.detectZone },
+    std,
+  );
   return null;
 }
