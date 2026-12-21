@@ -44,6 +44,20 @@ export interface ImportParams {
   /** これより大きいファイルは、時間がかかることを知らせる [byte]（§9-6） */
   largeFileBytes: number;
   /**
+   * 2 点合わせ（M7-3）：地図上の 2 点の距離と図面の 2 点の距離の比が、1 からこの割合より離れていたら
+   * 「単位か縮尺が違う可能性があります」と知らせる（DECISIONS M7-H）
+   */
+  alignScaleWarnRatio: number;
+  /** 2 点合わせで、図面の点を図形の頂点に吸い付ける距離 [px]（画面上） */
+  alignSnapPx: number;
+  /** 位置合わせの回転のハンドルを、図形のいちばん遠い頂点からこの割合と距離 [m] の大きいほうだけ外に置く */
+  alignHandleGapRatio: number;
+  alignHandleMinGapM: number;
+  /** 確定するときに系を換える場合、向きを求めるために使う長さ [m] */
+  alignRezoneProbeM: number;
+  /** 位置合わせのとき、使わない線を薄く出す点の数の上限（多すぎる図面では出さない。動かすたびに描き直すため） */
+  alignContextMaxPoints: number;
+  /**
    * レイヤーの名前から割り当ての初期値を決める言葉（大文字・小文字を区別しない。上から順に調べる）。
    * どれにも当たらないレイヤーは「使わない」
    */
@@ -71,6 +85,12 @@ export const IMPORT: ImportParams = {
   zoneMaxEastM: 200_000,
   swapCloserRatio: 0.25,
   largeFileBytes: 20 * 1024 * 1024,
+  alignScaleWarnRatio: 0.01,
+  alignSnapPx: 24,
+  alignHandleGapRatio: 0.15,
+  alignHandleMinGapM: 3,
+  alignRezoneProbeM: 100,
+  alignContextMaxPoints: 20_000,
   layerKeywords: [
     { assign: 'exclusion', words: ['植栽', '緑', '設備', 'キュービクル', 'PLANT', 'GREEN'] },
     { assign: 'building', words: ['建物', 'BLDG', 'BUILDING'] },

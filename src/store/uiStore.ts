@@ -9,8 +9,8 @@ export type Basemap = 'std' | 'photo';
 export type DrawMode = 'idle' | 'drawing' | 'editing';
 /** 何を描いているか（drawMode が 'drawing' のとき） */
 export type DrawTarget = 'site' | 'exclusion';
-/** 地図のクリックで置くもの */
-export type Placing = 'none' | 'entrance';
+/** 地図のクリックで置くもの。'align' は図面の位置合わせ（M7-3。地図のほかの操作を止める） */
+export type Placing = 'none' | 'entrance' | 'align';
 /** 地図で選択しているもの（建物：回転のハンドルを出す。区画：手動編集） */
 export type MapSelection = { kind: 'building' } | { kind: 'stalls'; ids: string[] } | null;
 

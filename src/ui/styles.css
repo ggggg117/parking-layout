@@ -791,12 +791,13 @@ table.grid.form th.changed {
   border-color: #0b5cad;
 }
 
+/* 建物は紫：地図の今の敷地（オレンジ）と、位置合わせのときに見分けるため（M7-3） */
 .pv-building,
 .legend.pv-building {
-  fill: rgba(232, 89, 12, 0.25);
-  stroke: #e8590c;
-  background: rgba(232, 89, 12, 0.35);
-  border-color: #e8590c;
+  fill: rgba(174, 62, 201, 0.25);
+  stroke: #ae3ec9;
+  background: rgba(174, 62, 201, 0.35);
+  border-color: #ae3ec9;
 }
 
 .pv-exclusion,
@@ -919,4 +920,122 @@ table.grid td.num-cell {
 .map-label.building-edge.entrance {
   background: #0b7285;
   color: #fff;
+}
+
+/* 図面の位置合わせ（M7-3） */
+.panel.locked > :not(.panel-header, .panel-lock-note) {
+  opacity: 0.45;
+}
+
+.panel-lock-note {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 8px 16px;
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+
+/*
+ * 位置合わせのあいだは、今の敷地のラベル（辺の長さ・角度・面積）と出入口・建物の入口の印を隠す
+ * （取り込む図形と重なって見にくく、操作の邪魔になるため）
+ */
+.map-wrap.aligning .map-label-anchor,
+.map-wrap.aligning .entrance-handle,
+.map-wrap.aligning .building-entrance-handle {
+  display: none;
+}
+
+.align-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  width: min(720px, calc(100% - 20px));
+  max-height: calc(100% - 80px);
+  overflow-y: auto;
+  padding: 8px 10px;
+  background: rgb(255 255 255 / 96%);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 25%);
+}
+
+/*
+ * 狭い画面では、地図を隠さないよう、ツールバーを地図のすぐ下（位置合わせのあいだは操作できない
+ * 入力パネルの上）に出す。下の免責の表示は隠さない
+ */
+@media (max-width: 800px) {
+  .align-bar {
+    top: 100%;
+    bottom: auto;
+    left: 0;
+    right: 0;
+    transform: none;
+    width: auto;
+    max-height: 38vh;
+    background: #fff;
+    border-radius: 0 0 8px 8px;
+    z-index: 5;
+  }
+}
+
+.align-title {
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.align-bar p {
+  margin: 4px 0;
+}
+
+.align-controls {
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 6px;
+}
+
+.align-controls button {
+  min-height: 36px;
+  touch-action: manipulation;
+}
+
+.align-controls .num {
+  width: 5.5em;
+}
+
+.align-spacer {
+  flex: 1;
+}
+
+.rotate-handle.align-rotate {
+  width: 30px;
+  height: 30px;
+  font-size: 18px;
+  border-color: #0b5cad;
+  color: #0b5cad;
+}
+
+.align-pick {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  pointer-events: none;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 40%);
+  border: 2px solid #fff;
+  color: #fff;
+}
+
+.align-pick.draw {
+  background: #e8590c;
+}
+
+.align-pick.map {
+  background: #2f9e44;
 }

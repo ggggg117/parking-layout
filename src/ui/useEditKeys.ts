@@ -2,9 +2,11 @@
  * キーボードの操作（仕様 8）：Ctrl+Z で元に戻す、Ctrl+Shift+Z（または Ctrl+Y）でやり直す。
  * macOS では Ctrl の代わりに ⌘。入力欄にフォーカスがあるときは、入力欄の操作に任せる。
  * 区画を選んでいるときは、Delete・Backspace キーで削除する（M5 の手動編集）。
+ * 図面の取り込みの途中（ダイアログ・位置合わせ）は、プロジェクトを変えないよう何もしない（M7-3）。
  */
 
 import { useEffect } from 'react';
+import { useImportStore } from '../store/importStore';
 import { useProjectStore } from '../store/projectStore';
 import { deleteSelectedStalls } from './stallEditActions';
 
@@ -18,6 +20,7 @@ export function useEditKeys(): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (isTextInput(e.target)) return;
+      if (useImportStore.getState().session) return;
       const mod = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
       if (mod && k === 'z') {

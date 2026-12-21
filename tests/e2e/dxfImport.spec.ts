@@ -1,13 +1,14 @@
 /**
  * M7-2 の E2E：DXF の読み込み（取り込みのダイアログ・割り当て・置き換え・Undo・探索）と、
- * 建物の辺の番号の表示・入口の辺の強調（M7-1-B）。
+ * 建物の辺の番号の表示・入口の辺の強調（M7-1-B）。独自の座標の図面は位置合わせ（M7-3）を通す
+ * （位置合わせの操作そのものは dxfAlign.spec.ts）。
  * 図面は tests/fixtures/dxf の合成の DXF（scripts/gen_dxf_fixtures.py で作ったもの）。
  */
 
 import path from 'node:path';
-import { inflateSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
 import { addSouthEntrance, createRectSite, stubGsi, waitForSearch, watchErrors } from './helpers';
+import { decodePng } from './png';
 
 const FIXTURES = path.resolve('tests/fixtures/dxf');
 const fixture = (name: string): string => path.join(FIXTURES, name);
@@ -27,6 +28,16 @@ async function openDxf(page: Page, name: string): Promise<void> {
 
 const layerSelect = (page: Page, name: string) =>
   dialog(page).getByLabel(`レイヤー「${name}」の割り当て`);
+
+const alignBar = (page: Page) => page.getByTestId('align-bar');
+
+/** 独自の座標の図面を、位置合わせで動かさずに確定する */
+async function alignAndCommit(page: Page, button = '位置合わせに進む'): Promise<void> {
+  await dialog(page).getByRole('button', { name: button, exact: true }).click();
+  await expect(alignBar(page)).toBeVisible();
+  await alignBar(page).getByRole('button', { name: '確定', exact: true }).click();
+  await expect(alignBar(page)).toHaveCount(0);
+}
 
 test('Jw_cad 風の図面（Shift_JIS・単位なし）を読み込み、敷地・建物・除外エリアを取り込める', async ({
   page,
@@ -61,14 +72,24 @@ test('Jw_cad 風の図面（Shift_JIS・単位なし）を読み込み、敷地�
     '読み込めなかった要素はありません。',
   );
 
-  // 取り込む（今は何もないので、置き換えの確認は出ない）
-  await dialog(page).getByRole('button', { name: '取り込む', exact: true }).click();
+  // 独自の座標なので位置合わせに進む（今は何もないので、置き換えの確認は出ない）。
+  // 位置合わせのあいだは、背景を空中写真にし、入力パネルを操作できないようにする
+  await dialog(page).getByRole('button', { name: '位置合わせに進む', exact: true }).click();
   await expect(dialog(page)).toHaveCount(0);
+  await expect(alignBar(page)).toBeVisible();
+  await expect(page.getByRole('button', { name: '空中写真' })).toHaveClass(/active/);
+  await expect(page.getByTestId('side-panel')).toHaveClass(/locked/);
+  await expect(page.getByText('図面の位置合わせ中です。')).toBeVisible();
+  // 確定するまではプロジェクトに書き込まない
+  await expect(page.getByTestId('site-area')).toHaveCount(0);
+  await alignBar(page).getByRole('button', { name: '確定', exact: true }).click();
+  await expect(alignBar(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '標準地図' })).toHaveClass(/active/);
+  await expect(page.getByTestId('side-panel')).not.toHaveClass(/locked/);
   await expect(page.getByTestId('site-area')).toHaveText('1,992.27 ㎡');
   await expect(page.getByTestId('building-shape')).toHaveText('多角形（頂点 6）');
   await expect(page.getByTestId('building-panel')).toContainText('建物の面積 350.00 ㎡');
   await expect(page.getByTestId('exclusion-table').locator('tbody tr')).toHaveCount(2);
-  await expect(page.getByText('独自の座標の図面なので')).toBeVisible();
   // 平面直角座標系は逆ジオコーダで判定する（差し替えた応答は千代田区 → 系 9）
   await expect(page.getByTestId('zone-status')).toContainText('自動判定');
   await expect(page.getByLabel('平面直角座標系', { exact: true })).toHaveValue('9');
@@ -140,14 +161,21 @@ test('今の敷地を置き換えるときは確認し、取り込んだ敷地�
   await expect(dialog(page).getByTestId('import-summary')).toContainText(
     '取り込むもの：敷地 1・建物 1・除外エリア 0',
   );
-  // 1 回目の「取り込む」で置き換えの確認を出す。「戻る」で確認を消す
-  await dialog(page).getByRole('button', { name: '取り込む', exact: true }).click();
-  await expect(dialog(page).getByTestId('import-confirm')).toContainText('今の敷地');
+  // 1 回目の「位置合わせに進む」で置き換えの確認を出す。「戻る」で確認を消す
+  await dialog(page).getByRole('button', { name: '位置合わせに進む', exact: true }).click();
+  const confirm = dialog(page).getByTestId('import-confirm');
+  await expect(confirm).toContainText('位置合わせのあと「確定」すると、次のようになります');
+  await expect(confirm).toContainText('今の敷地は、図面の敷地に置き換わります');
   await dialog(page).getByRole('button', { name: '戻る' }).click();
   await expect(dialog(page).getByTestId('import-confirm')).toHaveCount(0);
-  await dialog(page).getByRole('button', { name: '取り込む', exact: true }).click();
-  await dialog(page).getByRole('button', { name: '置き換えて取り込む' }).click();
+  await dialog(page).getByRole('button', { name: '位置合わせに進む', exact: true }).click();
+  // 図面の中心は今の敷地の重心に置く。位置合わせのあいだは今の敷地のまま
+  await dialog(page).getByRole('button', { name: '置き換えて位置合わせに進む' }).click();
   await expect(dialog(page)).toHaveCount(0);
+  await expect(alignBar(page)).toBeVisible();
+  await expect(page.getByTestId('site-area')).toHaveText('1,500.00 ㎡');
+  await alignBar(page).getByRole('button', { name: '確定', exact: true }).click();
+  await expect(alignBar(page)).toHaveCount(0);
 
   // 45m × 30m の敷地と 15m × 12m の建物。辺 1 は南の 45m
   await expect(page.getByTestId('site-area')).toHaveText('1,350.00 ㎡');
@@ -168,56 +196,6 @@ test('今の敷地を置き換えるときは確認し、取り込んだ敷地�
   expect(total).toBeGreaterThan(0);
   expect(errors).toEqual([]);
 });
-
-/**
- * PNG（8 bit の RGB・RGBA、インターレースなし。Playwright のスクリーンショット）を読み、画素の配列にする
- */
-function decodePng(buf: Buffer): { width: number; height: number; channels: number; data: Buffer } {
-  let pos = 8;
-  let width = 0;
-  let height = 0;
-  let channels = 0;
-  const idat: Buffer[] = [];
-  while (pos < buf.length) {
-    const len = buf.readUInt32BE(pos);
-    const type = buf.toString('latin1', pos + 4, pos + 8);
-    const body = buf.subarray(pos + 8, pos + 8 + len);
-    if (type === 'IHDR') {
-      width = body.readUInt32BE(0);
-      height = body.readUInt32BE(4);
-      const colorType = body[9];
-      if (body[8] !== 8 || (colorType !== 2 && colorType !== 6) || body[12] !== 0)
-        throw new Error('unsupported PNG');
-      channels = colorType === 6 ? 4 : 3;
-    } else if (type === 'IDAT') idat.push(body);
-    pos += 12 + len;
-  }
-  const raw = inflateSync(Buffer.concat(idat));
-  const stride = width * channels;
-  const data = Buffer.alloc(stride * height);
-  for (let y = 0; y < height; y++) {
-    const filter = raw[y * (stride + 1)];
-    for (let x = 0; x < stride; x++) {
-      const v = raw[y * (stride + 1) + 1 + x] ?? 0;
-      const a = x >= channels ? (data[y * stride + x - channels] ?? 0) : 0;
-      const up = y > 0 ? (data[(y - 1) * stride + x] ?? 0) : 0;
-      const ul = x >= channels && y > 0 ? (data[(y - 1) * stride + x - channels] ?? 0) : 0;
-      let pred = 0;
-      if (filter === 1) pred = a;
-      else if (filter === 2) pred = up;
-      else if (filter === 3) pred = Math.floor((a + up) / 2);
-      else if (filter === 4) {
-        const p = a + up - ul;
-        const pa = Math.abs(p - a);
-        const pb = Math.abs(p - up);
-        const pc = Math.abs(p - ul);
-        pred = pa <= pb && pa <= pc ? a : pb <= pc ? up : ul;
-      }
-      data[y * stride + x] = (v + pred) & 0xff;
-    }
-  }
-  return { width, height, channels, data };
-}
 
 /**
  * 画面の矩形の中で、入口の辺を強調する線の色（青緑 #0b7285 を半透明で重ねた色。赤より緑と青が強い）の
@@ -245,7 +223,7 @@ test('建物を選ぶと建物の辺の番号を出し、入口の辺を入力�
   await stubGsi(page);
   await openApp(page);
   await openDxf(page, 'jw_sjis.dxf');
-  await dialog(page).getByRole('button', { name: '取り込む', exact: true }).click();
+  await alignAndCommit(page);
   await expect(page.getByTestId('site-area')).toHaveText('1,992.27 ㎡');
   await page.waitForTimeout(1000);
 
@@ -293,5 +271,52 @@ test('建物を選ぶと建物の辺の番号を出し、入口の辺を入力�
   await select.focus();
   await expect(edgeLabels).toHaveCount(6);
   await expect(entranceLabel).toHaveText('辺 3');
+  expect(errors).toEqual([]);
+});
+
+test('置き換えの確認に、今の除外エリアの件数を出す（平面直角座標の図面と独自の座標の図面）', async ({
+  page,
+}) => {
+  const errors = watchErrors(page);
+  await stubGsi(page);
+  await openApp(page);
+
+  // 平面直角座標の図面は、位置合わせなしで取り込む（敷地・L 字の建物・植栽 1 つ）
+  await openDxf(page, 'plane_m.dxf');
+  await expect(dialog(page).getByTestId('import-coord-plane')).toBeChecked();
+  await dialog(page).getByRole('button', { name: '取り込む', exact: true }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(alignBar(page)).toHaveCount(0);
+  await expect(page.getByTestId('site-area')).toHaveText('3,270.14 ㎡');
+  await expect(page.getByTestId('exclusion-table').locator('tbody tr')).toHaveCount(1);
+  await page.waitForTimeout(800);
+
+  // もう一度読み込むと、敷地・建物・除外エリアの置き換えを確かめる
+  await openDxf(page, 'plane_m.dxf');
+  await dialog(page).getByRole('button', { name: '取り込む', exact: true }).click();
+  const confirm = dialog(page).getByTestId('import-confirm');
+  await expect(confirm).toContainText('取り込むと、次のようになります');
+  await expect(confirm).toContainText('今の敷地は、図面の敷地に置き換わります');
+  await expect(confirm).toContainText('今の建物は、図面の建物に置き換わります');
+  await expect(confirm).toContainText(
+    '今の除外エリア 1 件は削除されます（図面の除外エリア 1 件を取り込みます）',
+  );
+  await dialog(page).getByRole('button', { name: 'やめる' }).click();
+  await expect(dialog(page)).toHaveCount(0);
+
+  // 独自の座標の図面（除外エリア 2 つ）でも、位置合わせに進む前に件数を出す
+  await openDxf(page, 'jw_sjis.dxf');
+  await dialog(page).getByRole('button', { name: '位置合わせに進む', exact: true }).click();
+  await expect(confirm).toContainText('位置合わせのあと「確定」すると、次のようになります');
+  await expect(confirm).toContainText(
+    '今の除外エリア 1 件は削除されます（図面の除外エリア 2 件を取り込みます）',
+  );
+  await dialog(page).getByRole('button', { name: '置き換えて位置合わせに進む' }).click();
+  await expect(alignBar(page)).toBeVisible();
+  // 位置合わせを「やめる」と、何も変えない
+  await alignBar(page).getByRole('button', { name: 'やめる', exact: true }).click();
+  await expect(alignBar(page)).toHaveCount(0);
+  await expect(page.getByTestId('site-area')).toHaveText('3,270.14 ㎡');
+  await expect(page.getByTestId('exclusion-table').locator('tbody tr')).toHaveCount(1);
   expect(errors).toEqual([]);
 });

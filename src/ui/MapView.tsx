@@ -57,6 +57,7 @@ import { useResultStore } from '../store/resultStore';
 import { useEffectivePlan } from './effectivePlans';
 import { clickStall, pruneStallSelection } from './stallEditActions';
 import { EditToolbar } from './EditToolbar';
+import { AlignmentBar, AlignmentMapLayer } from './AlignmentView';
 import type { LayoutResult } from '../domain/types';
 import { formatArea, formatDeg, formatLength } from './format';
 import {
@@ -276,6 +277,7 @@ export function MapView() {
   const drawMode = useUiStore((s) => s.drawMode);
   const drawTarget = useUiStore((s) => s.drawTarget);
   const placing = useUiStore((s) => s.placing);
+  const aligning = placing === 'align';
   const showBuildable = useUiStore((s) => s.showBuildable);
   const showLayout = useUiStore((s) => s.showLayout);
   const selection = useUiStore((s) => s.selection);
@@ -400,6 +402,8 @@ export function MapView() {
     // ほかの場所をクリックすると選択を外す
     m.on('click', (e) => {
       const ui = useUiStore.getState();
+      // 図面の位置合わせのあいだは、AlignmentMapLayer が地図のクリックを受ける
+      if (ui.placing === 'align') return;
       if (ui.placing === 'entrance') {
         if (placeEntranceAt([e.lngLat.lng, e.lngLat.lat], currentStandards()))
           setPlacingEntrance(false);
@@ -484,14 +488,17 @@ export function MapView() {
     controllerRef.current?.showExclusions(items);
   }, [ready, exclusions, zone, drawMode]);
 
-  // 出入口を置くあいだと、区画を選んでいるあいだ（手動編集）は Terra Draw を止める。
+  // 出入口を置くあいだ・図面の位置合わせのあいだと、区画を選んでいるあいだ（手動編集）は Terra Draw を止める。
   // 案を地図に表示しているあいだは、敷地を選んだ状態にしない（辺の中点の印が区画に重なるため）
   const editingStalls = selection?.kind === 'stalls';
   const layoutOnMap = plan !== null && showLayout;
   useEffect(() => {
     if (!ready || !map) return;
     const ctrl = controllerRef.current;
-    if (placing === 'entrance') {
+    if (placing === 'align') {
+      // カーソルは AlignmentMapLayer が決める
+      ctrl?.pause();
+    } else if (placing === 'entrance') {
       ctrl?.pause();
       map.getCanvas().style.cursor = 'crosshair';
     } else {
@@ -659,8 +666,9 @@ export function MapView() {
           : [];
       }),
       showBuildable,
+      // 図面の位置合わせのあいだは、案を隠す（取り込む図形と空中写真を見やすくするため）
       layout:
-        plan && showLayout
+        plan && showLayout && !aligning
           ? {
               stalls: plan.stalls.map((st) => ({
                 id: st.id,
@@ -692,6 +700,7 @@ export function MapView() {
     std,
     plan,
     showLayout,
+    aligning,
     faded,
     selection,
     entranceEdgeFocus,
@@ -702,7 +711,7 @@ export function MapView() {
     const layer = stallLabelsRef.current;
     if (!map || !ready || !layer) return;
     const zone = site?.epsgZone;
-    const shown: LayoutResult | null = plan && showLayout ? plan : null;
+    const shown: LayoutResult | null = plan && showLayout && !aligning ? plan : null;
     const centers =
       shown && zone !== undefined
         ? shown.stalls.map((st) => ({
@@ -738,7 +747,7 @@ export function MapView() {
     return () => {
       map.off('moveend', refresh);
     };
-  }, [map, ready, site, plan, showLayout, faded]);
+  }, [map, ready, site, plan, showLayout, aligning, faded]);
 
   // 案が変わったら（Undo・再計算・案の切り替え）、案にない区画を選択から外す
   useEffect(() => {
@@ -754,7 +763,8 @@ export function MapView() {
 
   // 建物の回転のハンドル。案を地図に表示しているあいだは、区画に重なるので、建物を選択したときだけ出す
   const layoutShown = plan !== null && showLayout;
-  const showRotateHandle = building !== null && (!layoutShown || selection?.kind === 'building');
+  const showRotateHandle =
+    building !== null && !aligning && (!layoutShown || selection?.kind === 'building');
   useEffect(() => {
     if (!map || !ready) return;
     if (!site || !building || !showRotateHandle) {
@@ -898,7 +908,7 @@ export function MapView() {
   }, [map, ready, site, entrances]);
 
   return (
-    <div className="map-wrap">
+    <div className={aligning ? 'map-wrap aligning' : 'map-wrap'}>
       <div ref={containerRef} className="map" data-testid="map" />
       <div className="basemap-switch" role="group" aria-label="背景地図">
         <button
@@ -917,6 +927,8 @@ export function MapView() {
         </button>
       </div>
       <EditToolbar />
+      <AlignmentMapLayer map={map} ready={ready} />
+      <AlignmentBar />
       {drawMode === 'drawing' && (
         <div className="map-hint" role="status">
           {drawTarget === 'site' ? '敷地' : '除外エリア'}

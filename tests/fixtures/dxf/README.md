@@ -25,4 +25,6 @@ Prettier の対象から外しています（`.prettierignore`）。DXF は改�
 ## 使っているテスト
 
 - `tests/unit/dxfFixtures.test.ts`：文字コードの判断、単位（ヘッダー・推定）、図形の面積と辺、問題の件数、文字。
-- `tests/e2e/dxfImport.spec.ts`：画面から `jw_sjis.dxf`・`broken.dxf`・`units_unknown_m.dxf` を読み込む流れ（取り込み・置き換えの確認・Undo・探索）。
+- `tests/unit/dxfAlign.test.ts`：`local_mm.dxf` を移動・回転・2 点合わせしても、辺の長さと面積が変わらないこと。
+- `tests/e2e/dxfImport.spec.ts`：画面から `jw_sjis.dxf`・`broken.dxf`・`units_unknown_m.dxf`・`plane_m.dxf` を読み込む流れ（取り込み・置き換えの確認・Undo・探索）。
+- `tests/e2e/dxfAlign.spec.ts`：`units_unknown_m.dxf` の位置合わせ（ドラッグ・回転のハンドル・回転角・2 点合わせ・縮尺の違いの知らせ・スマートフォンの指の操作）。
