@@ -5,8 +5,14 @@
 
 import type { Standards } from '../config/standards';
 import type { BuildingPreset } from '../config/buildingPresets';
-import type { Building, Entrance, Ring } from '../domain/types';
-import { defaultBuildingPlacement } from '../domain/building';
+import type { BuildingShape, Entrance, Ring } from '../domain/types';
+import {
+  createPolygonBuilding,
+  createRectBuilding,
+  defaultBuildingPlacement,
+  rotationFacingEntrance,
+} from '../domain/building';
+import { isSimpleRing, ringCentroid, signedArea } from '../geo/polygon';
 import { placeOnRoadEdge } from '../domain/entrance';
 import { toPlane, type LngLat } from '../geo/projection';
 import { add, normalizeDeg360, rotate, vec, type Vec2 } from '../geo/vec';
@@ -19,35 +25,97 @@ export function roundRotation(deg: number): number {
   return normalizeDeg360(Math.round(deg * 10) / 10);
 }
 
-/** 建物を置く（プリセット）。すでにあれば大きさだけ替え、位置と向きは保つ */
+/**
+ * 建物を置く（プリセット）。プリセットの間口は入口のある辺（正面）の長さにする。
+ * すでに長方形の建物があれば大きさだけ替え、位置・向き・入口は保つ。多角形の建物なら、中心と回転角を保ち、
+ * 長方形に置き換える（入口は正面の辺の中点に戻す）
+ */
 export function placeBuildingPreset(preset: BuildingPreset, std: Standards): void {
   const st = useProjectStore.getState();
   const site = st.project.site;
   if (!site) return;
   const cur = st.project.building;
-  if (cur) {
-    st.updateBuilding({ widthM: preset.widthM, depthM: preset.depthM });
+  if (cur?.shape.kind === 'rect') {
+    st.updateBuilding({ shape: rectShapeWithFrontage(cur.entrance.edgeIndex, preset) });
     return;
   }
-  const { center, rotationDeg } = defaultBuildingPlacement(site.boundary.outer, site.roadEdges);
-  const b: Building = {
+  if (cur) {
+    st.updateBuilding({
+      shape: { kind: 'rect', widthM: preset.widthM, depthM: preset.depthM },
+      entrance: { edgeIndex: 2, t: 0.5 },
+    });
+    return;
+  }
+  const { center, facing } = defaultBuildingPlacement(site.boundary.outer, site.roadEdges);
+  const b = createRectBuilding({
     center,
     widthM: preset.widthM,
     depthM: preset.depthM,
-    rotationDeg: roundRotation(rotationDeg),
-    entranceSide: 'front',
-    walkwayM: { ...std.defaults.walkwayM },
-  };
-  st.setBuilding(b);
+    rotationDeg: 0,
+    walkwayM: std.defaults.walkwayM,
+  });
+  st.setBuilding({
+    ...b,
+    rotationDeg: facing ? roundRotation(rotationFacingEntrance(b, facing)) : 0,
+  });
 }
 
-/** 建物の正面を、いちばん長い道路の辺に向け直す */
+/**
+ * 長方形の外形。入口が辺 edgeIndex にあるとき、その辺の長さが間口になるようにする
+ * （辺 0・2 は幅、辺 1・3 は奥行きの向き）
+ */
+export function rectShapeWithFrontage(
+  edgeIndex: number,
+  size: { widthM: number; depthM: number },
+): BuildingShape {
+  return edgeIndex % 2 === 0
+    ? { kind: 'rect', widthM: size.widthM, depthM: size.depthM }
+    : { kind: 'rect', widthM: size.depthM, depthM: size.widthM };
+}
+
+/** 建物の正面（入口のある辺）を、いちばん長い道路の辺に向け直す */
 export function faceBuildingToRoad(): void {
   const st = useProjectStore.getState();
   const site = st.project.site;
-  if (!site || !st.project.building || site.roadEdges.length === 0) return;
-  const { rotationDeg } = defaultBuildingPlacement(site.boundary.outer, site.roadEdges);
-  st.updateBuilding({ rotationDeg: roundRotation(rotationDeg) });
+  const b = st.project.building;
+  if (!site || !b || site.roadEdges.length === 0) return;
+  const { facing } = defaultBuildingPlacement(site.boundary.outer, site.roadEdges);
+  if (!facing) return;
+  st.updateBuilding({ rotationDeg: roundRotation(rotationFacingEntrance(b, facing)) });
+}
+
+/**
+ * 数値で多角形の建物を置く（テスト用・L 字など）。点は敷地の重心からの東・北の距離 [m]。
+ * 歩行帯の幅は、建物があればその値を、なければ既定値を使う。置けなければ理由を返す
+ */
+export function placePolygonBuilding(points: readonly Vec2[], std: Standards): string | null {
+  const st = useProjectStore.getState();
+  const site = st.project.site;
+  if (!site) return '先に敷地を入力してください。';
+  if (points.length < 3) return '頂点を 3 つ以上入力してください。';
+  const origin = ringCentroid(site.boundary.outer);
+  const ring: Ring = points.map((p) => add(origin, p));
+  if (!isSimpleRing(ring)) return '辺どうしが交わらない形にしてください。';
+  if (!(Math.abs(signedArea(ring)) > 0)) return '面積のある形にしてください。';
+  const walkwayM = st.project.building?.walkwayM ?? std.defaults.walkwayM;
+  st.setBuilding(createPolygonBuilding(ring, walkwayM));
+  return null;
+}
+
+/** 「x, y」の行（東・北の距離 [m]）を読む。読めない行があれば null */
+export function parsePolygonText(text: string): Vec2[] | null {
+  const out: Vec2[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line === '') continue;
+    const parts = line.split(/[\s,、，]+/).filter((x) => x !== '');
+    if (parts.length !== 2) return null;
+    const x = Number(parts[0]);
+    const y = Number(parts[1]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    out.push(vec(x, y));
+  }
+  return out;
 }
 
 /** 経緯度を、敷地の系の平面直角座標にする */

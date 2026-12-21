@@ -12,6 +12,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { createRectBuilding } from '../../src/domain/building';
 import { STANDARDS } from '../../src/config/standards';
 import type { Aisle, CandidateParams, LayoutResult, Stall } from '../../src/domain/types';
 import { add, dot, normalize, scale, sub, type Vec2 } from '../../src/geo/vec';
@@ -163,14 +164,13 @@ describe('横断車路の幅（M3 の確認）：コンビニのわきの 5m', (
   // 建物＋歩行帯は x 5〜25、y 16.5〜32.5 で、わきの帯の幅は 5m
   const input: LayoutInput = {
     ...rect.input,
-    building: {
+    building: createRectBuilding({
       center: { x: 1015, y: 2025 },
       widthM: 18,
       depthM: 13,
       rotationDeg: 180,
-      entranceSide: 'front',
       walkwayM: { front: 2, back: 1, left: 1, right: 1 },
-    },
+    }),
   };
   /** わきの帯（x 0〜5 と x 25〜30）の中で、建物＋歩行帯（y 16.5〜32.5）の横を通る横断車路 */
   const besideBuilding = (r: LayoutResult): Aisle[] =>

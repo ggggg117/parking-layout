@@ -21,7 +21,8 @@ import type {
   Site,
   StallAngle,
 } from '../domain/types';
-import { buildingAxes } from '../domain/building';
+import { buildingAxes, buildingRing } from '../domain/building';
+import { edgeLengths } from '../geo/polygon';
 import { axisAngleDiffDeg, radToDeg } from '../geo/vec';
 import { edgeAxisDeg, normalizeAxisDeg } from './axis';
 import { emptyExclusionCounts, type ExclusionCause, type ExclusionCounts } from './exclusion';
@@ -106,11 +107,26 @@ export function axisCandidates(
   };
   const ring = site.boundary.outer;
   for (let i = 0; i < ring.length; i++) add(edges, edgeAxisDeg(ring, i));
-  if (building) {
+  if (building?.shape.kind === 'rect') {
     const { ux } = buildingAxes(building);
     const a = radToDeg(Math.atan2(ux.y, ux.x));
     add(edges, a);
     add(edges, a + 90);
+  } else if (building) {
+    // 多角形の建物：一定の長さ以上の辺の向きを、長い順に上限の数まで（DECISIONS M7-1）
+    const bRing = buildingRing(building);
+    const lengths = edgeLengths(bRing);
+    const order = lengths
+      .map((len, i) => ({ len, i }))
+      .filter((e) => e.len >= p.buildingAxisMinEdgeM)
+      .sort((x, y) => y.len - x.len || x.i - y.i);
+    let added = 0;
+    for (const e of order) {
+      if (added >= p.buildingAxisMaxCount) break;
+      const before = edges.length;
+      add(edges, edgeAxisDeg(bRing, e.i));
+      if (edges.length > before) added++;
+    }
   }
   const all = [...edges];
   for (let d = 0; d < 180 - 1e-9; d += p.coarseAngleStepDeg) add(all, d);

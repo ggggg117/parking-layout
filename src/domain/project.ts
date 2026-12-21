@@ -15,8 +15,11 @@ import type {
   StallAngle,
 } from './types';
 
-/** スキーマを変えたら上げ、export/json.ts に移行処理を追加する */
-export const SCHEMA_VERSION = 1;
+/**
+ * スキーマを変えたら上げ、export/projectFile.ts の migrate に移行処理を追加する。
+ * 版 2（M7-1）：建物を「中心・回転・外形（長方形か多角形）・入口（辺と位置）」にした
+ */
+export const SCHEMA_VERSION = 2;
 
 export interface Settings {
   /** STANDARDS との差分だけを持つ */

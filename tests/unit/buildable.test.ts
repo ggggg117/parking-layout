@@ -7,6 +7,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { resolveStandards } from '../../src/config/standards';
+import { createRectBuilding } from '../../src/domain/building';
 import { createSite } from '../../src/domain/project';
 import type { Building, Exclusion, PerSide, PolygonM, Ring, Site } from '../../src/domain/types';
 import { computeBuildable, outsideAreaM2, overlapAreaM2 } from '../../src/layout/buildable';
@@ -43,7 +44,7 @@ function building(
     typeof walkway === 'number'
       ? { front: walkway, back: walkway, left: walkway, right: walkway }
       : walkway;
-  return { center, widthM, depthM, rotationDeg, entranceSide: 'front', walkwayM };
+  return createRectBuilding({ center, widthM, depthM, rotationDeg, walkwayM });
 }
 
 function exclusion(id: string, polygon: Ring): Exclusion {

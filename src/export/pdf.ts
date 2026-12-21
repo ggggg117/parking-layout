@@ -10,7 +10,7 @@ import type { Warning } from '../domain/types';
 import { add, normalize, scale, sub, type Vec2 } from '../geo/vec';
 import type { DrawingData } from './drawingData';
 import { drawingBounds } from './drawingData';
-import { readableAngleDeg } from './dxf';
+import { DXF_STYLE, readableAngleDeg } from './dxf';
 import {
   SHEET,
   formatDegMin,
@@ -158,6 +158,14 @@ export function drawPlan(pen: Pen, input: SheetInput): void {
     pen.setStroke(C.building, 0.35);
     pen.setFill(C.buildingFill);
     pen.polygon(ring(data.building), 'FD');
+  }
+  if (data.buildingEntrance) {
+    // 建物の入口：入口の点の丸と、外へ出す短い線（DXF と同じ長さ）
+    const { point, normal } = data.buildingEntrance;
+    pen.setStroke(C.building, 0.35);
+    pen.line(T(point), T(add(point, scale(normal, DXF_STYLE.buildingEntranceTickM))));
+    pen.setFill(C.building);
+    pen.circle(T(point), Math.max(0.6, DXF_STYLE.buildingEntranceRadiusM * k), 'F');
   }
 
   // 区画

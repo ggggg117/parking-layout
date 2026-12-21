@@ -4,6 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { createRectBuilding } from '../../src/domain/building';
 import {
   ACCESSIBLE_RULE_AT_LEAST_ONE,
   ACCESSIBLE_RULE_BARRIER_FREE_2024,
@@ -117,14 +118,13 @@ describe('search の候補', () => {
   it('建物の辺に平行な角度も含む', () => {
     const ring: Ring = [v(0, 0), v(40, 0), v(40, 40), v(0, 40)];
     const site = createSite(ring, 9);
-    const building = {
+    const building = createRectBuilding({
       center: v(20, 20),
       widthM: 10,
       depthM: 8,
       rotationDeg: 33,
-      entranceSide: 'front' as const,
       walkwayM: { front: 2, back: 0, left: 0, right: 0 },
-    };
+    });
     const axes = axisCandidates(site, building);
     const hasNear = (d: number): boolean => axes.some((a) => axisAngleDiffDeg(a, d) < 1e-6);
     expect(hasNear(33) || hasNear(123)).toBe(true);

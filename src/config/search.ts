@@ -10,6 +10,10 @@ export interface SearchParams {
   coarseAngleStepDeg: number;
   /** 敷地・建物の辺の角度を候補に加えるとき、既存の角度とこの差以内なら重複として除く [deg] */
   angleDedupDeg: number;
+  /** 多角形の建物の辺の角度を軸の候補に加えるとき、対象にする辺の長さの下限 [m]（DECISIONS M7-1） */
+  buildingAxisMinEdgeM: number;
+  /** 多角形の建物の辺から加える軸の角度の数の上限（長い辺から順に） */
+  buildingAxisMaxCount: number;
   /** 細かい探索で前後を探す、上位の角度の数（仕様 7.4：上位 10 角度） */
   refineTopAngles: number;
   /** 細かい探索の範囲と刻み [deg]（仕様 7.4：±4° を 1° 刻み） */
@@ -46,6 +50,8 @@ export interface SearchParams {
 export const SEARCH: SearchParams = {
   coarseAngleStepDeg: 5,
   angleDedupDeg: 0.5,
+  buildingAxisMinEdgeM: 5,
+  buildingAxisMaxCount: 4,
   refineTopAngles: 10,
   refineAngleRangeDeg: 4,
   refineAngleStepDeg: 1,

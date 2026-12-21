@@ -397,6 +397,60 @@ export function segmentCrossesConvexInterior(p: Vec2, q: Vec2, ring: Ring, tol: 
   return (tExit - tEnter) * Math.hypot(d.x, d.y) > 1e-9;
 }
 
+/** 点 p から線分 ab までの距離 */
+export function pointSegmentDistance(p: Vec2, a: Vec2, b: Vec2): number {
+  const ab = sub(b, a);
+  const len2 = ab.x * ab.x + ab.y * ab.y;
+  if (!(len2 > 0)) return distance(p, a);
+  const t = Math.min(1, Math.max(0, ((p.x - a.x) * ab.x + (p.y - a.y) * ab.y) / len2));
+  return distance(p, { x: a.x + ab.x * t, y: a.y + ab.y * t });
+}
+
+/**
+ * 線分 pq が、単純な多角形 ring（凹でもよい）の内部を通るか。境界から tol 以内の部分（辺の上を通る、
+ * 頂点に触れる）は内部に数えない。凸なら segmentCrossesConvexInterior と同じ。
+ * pq を ring の辺との交点で区切り、区切った各部分の中点が内部（境界から tol より離れた内側）にあるかで決める
+ */
+export function segmentCrossesRingInterior(p: Vec2, q: Vec2, ring: Ring, tol: number): boolean {
+  if (isConvexRing(ring)) return segmentCrossesConvexInterior(p, q, ring, tol);
+  const d = sub(q, p);
+  const len = Math.hypot(d.x, d.y);
+  if (len < 1e-12) return false;
+  const ts: number[] = [0, 1];
+  const n = ring.length;
+  const along = (v: Vec2): number => ((v.x - p.x) * d.x + (v.y - p.y) * d.y) / (len * len);
+  for (let i = 0; i < n; i++) {
+    const a = ring[i] as Vec2;
+    const b = ring[(i + 1) % n] as Vec2;
+    const e = sub(b, a);
+    const den = cross(d, e);
+    if (Math.abs(den) < 1e-15) {
+      // 平行：一直線上なら、辺の端点の位置で区切る
+      if (Math.abs(cross(d, sub(a, p))) / len <= tol) ts.push(along(a), along(b));
+      continue;
+    }
+    const ap = sub(a, p);
+    const t = cross(ap, e) / den;
+    const u = cross(ap, d) / den;
+    if (u >= -1e-12 && u <= 1 + 1e-12) ts.push(t);
+  }
+  const sorted = ts.filter((t) => t >= 0 && t <= 1).sort((x, y) => x - y);
+  for (let k = 0; k + 1 < sorted.length; k++) {
+    const t0 = sorted[k] as number;
+    const t1 = sorted[k + 1] as number;
+    if ((t1 - t0) * len <= 1e-9) continue;
+    const tm = (t0 + t1) / 2;
+    const m = { x: p.x + d.x * tm, y: p.y + d.y * tm };
+    if (!pointInRing(m, ring)) continue;
+    let near = false;
+    for (let i = 0; i < n && !near; i++) {
+      near = pointSegmentDistance(m, ring[i] as Vec2, ring[(i + 1) % n] as Vec2) <= tol;
+    }
+    if (!near) return true;
+  }
+  return false;
+}
+
 function forEachEdge(poly: PolygonM, fn: (a: Vec2, b: Vec2) => boolean): boolean {
   for (const r of [poly.outer, ...poly.holes]) {
     const n = r.length;

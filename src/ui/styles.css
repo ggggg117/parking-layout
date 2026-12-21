@@ -661,3 +661,20 @@ table.grid.form th.changed {
 .settings-group > .small-btn {
   margin-top: 4px;
 }
+
+.block textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
+
+.building-entrance-handle {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fcc419;
+  border: 2px solid #212529;
+  cursor: grab;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 40%);
+}
