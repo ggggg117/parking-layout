@@ -23,6 +23,7 @@ import { projectOnSegment } from '../../src/domain/entrance';
 import { distance, type Vec2 } from '../../src/geo/vec';
 
 import { buildingArb, convexSite, exclusionsArb, setbackArb, siteRing } from './generators';
+import { checkProperty } from './run';
 
 const std = resolveStandards();
 
@@ -40,8 +41,8 @@ function distToBoundary(p: Vec2, poly: PolygonM): number {
 }
 
 describe('配置可能領域の性質', () => {
-  it('どんな敷地・建物・除外エリアでも 1〜5 が成り立つ', () => {
-    fc.assert(
+  it('どんな敷地・建物・除外エリアでも 1〜5 が成り立つ', async () => {
+    await checkProperty(
       fc.property(
         siteRing,
         setbackArb,
@@ -94,8 +95,8 @@ describe('配置可能領域の性質', () => {
 });
 
 describe('頂点の追加・削除と出入口', () => {
-  it('頂点を追加しても削除しても、出入口の地上の位置は変わらない', () => {
-    fc.assert(
+  it('頂点を追加しても削除しても、出入口の地上の位置は変わらない', async () => {
+    await checkProperty(
       fc.property(
         convexSite,
         fc.nat(),
