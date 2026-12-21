@@ -21,7 +21,7 @@ import { useUiStore } from '../store/uiStore';
 import { currentStandards } from './derived';
 import { currentEffectivePlan } from './effectivePlans';
 import { registeredMap } from './mapRegistry';
-import { GSI_ATTRIBUTION_TEXT } from './mapStyle';
+import { basemapAttributionText } from './mapStyle';
 import { cancelDrawing } from './siteActions';
 import { pdfFontUrl } from '../platform/pdfFont';
 
@@ -156,6 +156,8 @@ export async function pngFile(now: Date): Promise<ExportFile | null> {
   const map = registeredMap();
   if (!map) return null;
   const { captureMapPng } = await import('../export/png');
-  const blob = await captureMapPng(map, { attribution: GSI_ATTRIBUTION_TEXT });
+  const ui = useUiStore.getState();
+  const attribution = basemapAttributionText(ui.basemap, ui.vectorBasemapFailed, map.getZoom());
+  const blob = await captureMapPng(map, { attribution });
   return { blob, name: exportFileName(now, 'png') };
 }

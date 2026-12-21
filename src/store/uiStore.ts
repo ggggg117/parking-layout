@@ -16,6 +16,11 @@ export type MapSelection = { kind: 'building' } | { kind: 'stalls'; ids: string[
 
 export interface UiState {
   basemap: Basemap;
+  /**
+   * 標準地図の最適化ベクトルタイルを読めなかった（このあとは、どのズームでも画像のタイルにする。
+   * 開き直すまで戻さない。DECISIONS V-4）
+   */
+  vectorBasemapFailed: boolean;
   drawMode: DrawMode;
   drawTarget: DrawTarget;
   placing: Placing;
@@ -42,6 +47,7 @@ export interface UiState {
   /** パネルで建物の入口の辺・位置を選んでいる（地図に建物の辺の番号を出し、入口の辺を強調する） */
   entranceEdgeFocus: boolean;
   setBasemap: (b: Basemap) => void;
+  setVectorBasemapFailed: (v: boolean) => void;
   setDrawMode: (m: DrawMode) => void;
   setDrawTarget: (t: DrawTarget) => void;
   setPlacing: (p: Placing) => void;
@@ -60,6 +66,7 @@ export interface UiState {
 
 export const useUiStore = create<UiState>()((set) => ({
   basemap: 'std',
+  vectorBasemapFailed: false,
   drawMode: 'idle',
   drawTarget: 'site',
   placing: 'none',
@@ -75,6 +82,7 @@ export const useUiStore = create<UiState>()((set) => ({
   fitSeq: 0,
   entranceEdgeFocus: false,
   setBasemap: (basemap) => set({ basemap }),
+  setVectorBasemapFailed: (vectorBasemapFailed) => set({ vectorBasemapFailed }),
   setDrawMode: (drawMode) => set({ drawMode }),
   setDrawTarget: (drawTarget) => set({ drawTarget }),
   setPlacing: (placing) => set({ placing }),

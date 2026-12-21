@@ -30,8 +30,8 @@ import {
 import { entranceGeometry, roadCornerVertices } from '../domain/entrance';
 import { add, distance, scale, sub } from '../geo/vec';
 import { useProjectStore } from '../store/projectStore';
-import { useUiStore, type Basemap } from '../store/uiStore';
-import { BASEMAP_LAYER, INITIAL_VIEW, createMapStyle } from './mapStyle';
+import { useUiStore } from '../store/uiStore';
+import { GSI_VECTOR_SOURCE, INITIAL_VIEW, applyBasemap, createMapStyle } from './mapStyle';
 import { LabelLayer, type MapLabel } from './labelLayer';
 import { SiteDrawController } from './siteDraw';
 import {
@@ -272,6 +272,7 @@ export function MapView() {
   const draggingEntranceRef = useRef<string | null>(null);
 
   const basemap = useUiStore((s) => s.basemap);
+  const vectorBasemapFailed = useUiStore((s) => s.vectorBasemapFailed);
   const setBasemap = useUiStore((s) => s.setBasemap);
   const draft = useUiStore((s) => s.draft);
   const drawMode = useUiStore((s) => s.drawMode);
@@ -318,6 +319,22 @@ export function MapView() {
       useUiStore.getState().setMapCenter([c.lng, c.lat]);
     });
     m.on('zoomend', () => setZoom(m.getZoom()));
+    // 最適化ベクトルタイルを読めないとき（国土地理院の公開が止まった、通信の失敗など）は、標準地図を画像のタイルに
+    // 戻す（DECISIONS V-4）。ほかのエラーは、リスナーがないときの MapLibre と同じくコンソールに出す
+    m.on('error', (e) => {
+      if ('sourceId' in e && e.sourceId === GSI_VECTOR_SOURCE) {
+        const ui = useUiStore.getState();
+        if (!ui.vectorBasemapFailed) {
+          console.warn(
+            '最適化ベクトルタイルを読めないため、標準地図を画像のタイルにします',
+            e.error,
+          );
+          ui.setVectorBasemapFailed(true);
+        }
+        return;
+      }
+      console.error(e.error ?? e);
+    });
     m.on('load', () => {
       const ctrl = new SiteDrawController(m, {
         onDraft: (lngLats) => useUiStore.getState().setDraft(lngLats),
@@ -462,10 +479,8 @@ export function MapView() {
   // 背景の切り替え
   useEffect(() => {
     if (!map || !ready) return;
-    for (const [key, layer] of Object.entries(BASEMAP_LAYER) as Array<[Basemap, string]>) {
-      map.setLayoutProperty(layer, 'visibility', key === basemap ? 'visible' : 'none');
-    }
-  }, [map, ready, basemap]);
+    applyBasemap(map, basemap, vectorBasemapFailed);
+  }, [map, ready, basemap, vectorBasemapFailed]);
 
   // ストアの敷地 → 地図
   const siteLngLats = useMemo<LngLat[] | null>(
