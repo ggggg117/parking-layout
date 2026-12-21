@@ -238,7 +238,11 @@ export function PlansPanel() {
             </button>
           </div>
         )}
-        {error && <p className="warn small">{error}</p>}
+        {error && (
+          <p className="warn small" role="alert" data-testid="search-error">
+            {error}
+          </p>
+        )}
       </div>
 
       {plans.length > 0 ? (

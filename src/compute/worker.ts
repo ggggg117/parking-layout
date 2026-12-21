@@ -22,6 +22,10 @@ function contextFor(id: number): EvalContext {
 }
 
 const api = {
+  /** 起動の確認（Worker のスクリプトを読み込めて、呼び出しに答えられること） */
+  ping(): boolean {
+    return true;
+  },
   init(id: number, input: LayoutInput, std: Standards, weights: ScoringWeights): void {
     job = { id, ctx: createEvalContext(input, std, weights) };
   },
