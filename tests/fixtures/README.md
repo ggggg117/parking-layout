@@ -383,3 +383,11 @@ M4 の報告（質問 1）で、角度付きの案がすべて除外されてい
 
 obstacle の「重なりがゼロ」は、1mm の許容誤差で判定します（`convexRingsOverlap(…, EPS_M)` と、重なりの面積 < 5 × EPS_M）。
 配置可能領域は clipper の mm の整数で計算するので、境界が最大 0.5mm ずれ、区画が除外エリアに 0.00125㎡（幅 0.5mm 程度）だけ食い込むことがあるためです。
+
+## 地図の E2E 用のファイル
+
+`gsi_vector_tokyo.pmtiles` は、国土地理院の最適化ベクトルタイル（PMTiles 版）から、E2E で作図する敷地（東京駅付近）の
+ズーム 16 のタイル 1 枚（16/58211/25806）だけを取り出した PMTiles です（`scripts/gen_pmtiles_fixture.ts` で作ります）。
+E2E では地理院のサーバーに接続しないので、`tests/e2e/helpers.ts` の `stubGsi` が Range の要求に合わせてこのファイルを返します。
+
+出典：国土地理院最適化ベクトルタイル（https://github.com/gsi-cyberjapan/optimal_bvmap ）

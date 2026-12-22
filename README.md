@@ -33,6 +33,10 @@ npm run format:check
 PDF の日本語フォントは `public/fonts` のサブセットを使います。画面や PDF に新しい文字を書いたら、
 `scripts/subset_font.py` でサブセットを作り直します（手順はスクリプトの先頭。足りない文字は `tests/unit/pdfFont.test.ts` が知らせます）。
 
+背景の地図は国土地理院のタイルです。標準地図は、地図のズーム 18 以上を最適化ベクトルタイル（試験公開。PMTiles を
+`pmtiles` で読む）の線と面で描き、読めないときは画像のタイルに戻します（DECISIONS V-1〜V-7）。
+そのレイヤーは `scripts/gen_gsi_vector_layers.py` で国土地理院のスタイルから作ります。
+
 ブランチはマイルストーンごとに切り、終わったら main へプルリクエストを作ります。
 プルリクエストでは `.github/workflows/ci.yml` が型検査・lint・書式・単体テスト・ビルド・E2E を実行します。
 

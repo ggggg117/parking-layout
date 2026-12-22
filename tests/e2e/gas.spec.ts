@@ -11,28 +11,22 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type BrowserContext, type FrameLocator, type Page } from '@playwright/test';
-import { DEBOUNCE_WAIT, SEARCH_TIMEOUT, TILE_PNG, watchErrors } from './helpers';
+import {
+  DEBOUNCE_WAIT,
+  SEARCH_TIMEOUT,
+  fulfillGsiTile,
+  fulfillReverseGeocoder,
+  watchErrors,
+} from './helpers';
 
 /** 地理院のタイルと逆ジオコーダの応答を差し替える（iframe と Worker の通信も含めるため、context で） */
 async function stubGsiContext(ctx: BrowserContext): Promise<{ tiles: string[] }> {
   const tiles: string[] = [];
   await ctx.route('**/cyberjapandata.gsi.go.jp/**', async (route) => {
     tiles.push(route.request().url());
-    await route.fulfill({
-      status: 200,
-      contentType: 'image/png',
-      headers: { 'access-control-allow-origin': '*' },
-      body: TILE_PNG,
-    });
+    await fulfillGsiTile(route);
   });
-  await ctx.route('**/mreversegeocoder.gsi.go.jp/**', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      headers: { 'access-control-allow-origin': '*' },
-      body: JSON.stringify({ results: { muniCd: '13101', lv01Nm: '' } }),
-    });
-  });
+  await ctx.route('**/mreversegeocoder.gsi.go.jp/**', (route) => fulfillReverseGeocoder(route));
   return { tiles };
 }
 
@@ -64,6 +58,11 @@ test('GAS 版：sandbox の iframe で開き、探索・DXF と PDF の出力・
   await expect(app.getByTestId('site-area')).toHaveText('1,500.00 ㎡');
   await expect(app.getByTestId('zone-status')).toContainText('自動判定');
   expect(tiles.length).toBeGreaterThan(0);
+  // 敷地に寄ったズーム（18 以上）の標準地図は、最適化ベクトルタイル（PMTiles を Range で読む）
+  await expect.poll(() => tiles.some((u) => u.endsWith('.pmtiles'))).toBe(true);
+  await expect(app.locator('.maplibregl-ctrl-attrib')).toContainText(
+    '国土地理院最適化ベクトルタイル',
+  );
   await page.waitForTimeout(800);
 
   // 南の辺を道路にして、辺の長さのラベルのすぐ外を押して出入口を置く

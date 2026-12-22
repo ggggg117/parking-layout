@@ -20,5 +20,12 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "tests/unit", "tests/property", "bench", "scripts/gas"]
+  "include": [
+    "src",
+    "tests/unit",
+    "tests/property",
+    "bench",
+    "scripts/gas",
+    "scripts/gen_pmtiles_fixture.ts"
+  ]
 }

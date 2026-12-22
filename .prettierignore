@@ -5,3 +5,4 @@ package-lock.json
 tests/fixtures/projection_ref.json
 tests/fixtures/dxf/expected.json
 docs
+src/ui/gsiVectorLayers.json

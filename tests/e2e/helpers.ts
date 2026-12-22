@@ -3,7 +3,9 @@
  * （作業環境から接続できないため）。
  */
 
-import { expect, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { expect, type Page, type Route } from '@playwright/test';
 
 // 1×1 の灰色の PNG
 export const TILE_PNG = Buffer.from(
@@ -11,25 +13,71 @@ export const TILE_PNG = Buffer.from(
   'base64',
 );
 
+/**
+ * 最適化ベクトルタイルの代わり：東京駅付近のズーム 16 のタイル 1 枚だけの PMTiles
+ * （scripts/gen_pmtiles_fixture.ts。数値で作図する敷地は、初期表示の東京駅付近にできる）
+ */
+export const GSI_VECTOR_PMTILES = readFileSync(
+  path.resolve('tests/fixtures/gsi_vector_tokyo.pmtiles'),
+);
+
+const CORS = {
+  'access-control-allow-origin': '*',
+  'access-control-expose-headers': 'content-range, content-length, etag',
+};
+
+/**
+ * 地理院のタイルのサーバーの代わり。最適化ベクトルタイル（*.pmtiles）は、Range の要求に合わせて
+ * テスト用の PMTiles の一部を返す（206）。ほかのタイルは灰色の PNG を返す
+ */
+export async function fulfillGsiTile(route: Route): Promise<void> {
+  const req = route.request();
+  if (!new URL(req.url()).pathname.endsWith('.pmtiles')) {
+    await route.fulfill({ status: 200, contentType: 'image/png', headers: CORS, body: TILE_PNG });
+    return;
+  }
+  const file = GSI_VECTOR_PMTILES;
+  const m = /^bytes=(\d+)-(\d+)$/.exec((await req.headerValue('range')) ?? '');
+  if (!m) {
+    await route.fulfill({ status: 200, headers: CORS, body: file });
+    return;
+  }
+  const start = Number(m[1]);
+  const end = Math.min(Number(m[2]), file.length - 1);
+  if (start >= file.length) {
+    await route.fulfill({
+      status: 416,
+      headers: { ...CORS, 'content-range': `bytes */${file.length}` },
+    });
+    return;
+  }
+  await route.fulfill({
+    status: 206,
+    contentType: 'application/octet-stream',
+    headers: { ...CORS, 'content-range': `bytes ${start}-${end}/${file.length}` },
+    body: file.subarray(start, end + 1),
+  });
+}
+
+/** 逆ジオコーダの代わり */
+export async function fulfillReverseGeocoder(route: Route, muniCd = '13101'): Promise<void> {
+  await route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    headers: { 'access-control-allow-origin': '*' },
+    body: JSON.stringify({ results: { muniCd, lv01Nm: '' } }),
+  });
+}
+
 export async function stubGsi(page: Page, muniCd = '13101'): Promise<{ tiles: string[] }> {
   const tiles: string[] = [];
   await page.route('**/cyberjapandata.gsi.go.jp/**', async (route) => {
     tiles.push(route.request().url());
-    await route.fulfill({
-      status: 200,
-      contentType: 'image/png',
-      headers: { 'access-control-allow-origin': '*' },
-      body: TILE_PNG,
-    });
+    await fulfillGsiTile(route);
   });
-  await page.route('**/mreversegeocoder.gsi.go.jp/**', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      headers: { 'access-control-allow-origin': '*' },
-      body: JSON.stringify({ results: { muniCd, lv01Nm: '' } }),
-    });
-  });
+  await page.route('**/mreversegeocoder.gsi.go.jp/**', (route) =>
+    fulfillReverseGeocoder(route, muniCd),
+  );
   return { tiles };
 }
 

@@ -33,4 +33,11 @@ export const UI = {
   updateCheckIntervalMs: 5 * 60_000,
   /** 画面に戻ったときの確認は、前の確認からこの時間がたってから [ms] */
   updateCheckMinGapMs: 60_000,
+  /**
+   * 標準地図を、国土地理院の最適化ベクトルタイル（線と面）で描く地図のズームの下限。これより下は画像の
+   * タイル（文字あり）。画像のタイルはいちばん細かいもの（地理院タイルのズーム 18。256 画素）でも、
+   * 地図のズーム 18 では 2 倍、19 では 4 倍に拡大することになり、ぼやけるため（DECISIONS V-1）。
+   * 変えたら scripts/gen_gsi_vector_layers.py --min-zoom も同じ値で作り直す
+   */
+  vectorBasemapMinZoom: 18,
 } as const;
