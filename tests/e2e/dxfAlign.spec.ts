@@ -8,7 +8,7 @@
 
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { fillNumber, stubGsi, watchErrors } from './helpers';
+import { fillNumber, stubGsi, touchDrag, watchErrors } from './helpers';
 import { decodePng } from './png';
 
 const FIXTURE = path.resolve('tests/fixtures/dxf/units_unknown_m.dxf');
@@ -265,23 +265,10 @@ test.describe('スマートフォンの画面', () => {
     const handle = page.getByTestId('align-rotate-handle');
     const h0 = await centerOf(handle);
     const c = await siteCorners(page);
-    const cdp = await page.context().newCDPSession(page);
-    const drag = async (from: Pt, to: Pt): Promise<void> => {
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] });
-      for (let i = 1; i <= 10; i++) {
-        await cdp.send('Input.dispatchTouchEvent', {
-          type: 'touchMove',
-          touchPoints: [
-            { x: from.x + ((to.x - from.x) * i) / 10, y: from.y + ((to.y - from.y) * i) / 10 },
-          ],
-        });
-      }
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    };
 
     // 1 本の指で図形（敷地の北西の部分）をつかんで右下へ。地図は動かず、図形と回転のハンドルが動く
     const grab = { x: c.nw.x + (c.ne.x - c.nw.x) * 0.1, y: c.nw.y + (c.sw.y - c.nw.y) * 0.15 };
-    await drag(grab, { x: grab.x + 40, y: grab.y + 20 });
+    await touchDrag(page, grab, { x: grab.x + 40, y: grab.y + 20 });
     await expect.poll(async () => (await centerOf(handle)).x - h0.x).toBeGreaterThan(30);
     const h1 = await centerOf(handle);
     near(h1, { x: h0.x + 40, y: h0.y + 20 }, 4);
@@ -289,7 +276,7 @@ test.describe('スマートフォンの画面', () => {
     // 回転のハンドルを中心の東へ指でドラッグすると、時計回りに 90° 回る
     const center1 = { x: (c.sw.x + c.ne.x) / 2 + 40, y: (c.sw.y + c.ne.y) / 2 + 20 };
     const radius = center1.y - h1.y;
-    await drag(h1, { x: center1.x + radius, y: center1.y });
+    await touchDrag(page, h1, { x: center1.x + radius, y: center1.y });
     await expect.poll(async () => Math.abs((await angle(page)) + 90)).toBeLessThan(2);
 
     await alignBar(page).getByRole('button', { name: '確定', exact: true }).tap();

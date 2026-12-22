@@ -11,6 +11,7 @@ import { useEffect } from 'react';
 import { create } from 'zustand';
 import { UI } from '../config/ui';
 import { entryScriptPath, isNewVersion } from './appVersion';
+import { IS_GAS } from '../platform/target';
 
 interface UpdateState {
   /** 見つけた新しい版（本体のスクリプトのパス）。なければ null */
@@ -38,7 +39,7 @@ function currentEntry(): string | null {
 
 /** 公開中の版を確かめる。通信できなければ何もしない */
 export async function checkForUpdateNow(): Promise<void> {
-  if (!import.meta.env.PROD || checking || typeof fetch === 'undefined') return;
+  if (!import.meta.env.PROD || IS_GAS || checking || typeof fetch === 'undefined') return;
   checking = true;
   lastCheck = Date.now();
   try {
@@ -58,7 +59,7 @@ export async function checkForUpdateNow(): Promise<void> {
 
 export function useUpdateCheck(): void {
   useEffect(() => {
-    if (!import.meta.env.PROD) return;
+    if (!import.meta.env.PROD || IS_GAS) return;
     void checkForUpdateNow();
     const timer = setInterval(() => void checkForUpdateNow(), UI.updateCheckIntervalMs);
     const onVisible = () => {

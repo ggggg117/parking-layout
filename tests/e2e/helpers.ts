@@ -108,3 +108,35 @@ export async function addSouthEntrance(page: Page): Promise<void> {
   await fillNumber(page, '出入口 1 の位置（辺の始点から中心まで）', '15');
   await expect(page.getByLabel('出入口 1 の位置（辺の始点から中心まで）')).toHaveValue('15.00');
 }
+
+/**
+ * 指を離す前に止めておく時間。動いたまま離すと Chrome が慣性のスクロール（fling）を始め、
+ * 直後のタップはその慣性を止めるだけで click にならない（Chrome のタップの抑止）。
+ * Chrome は指が 80ms 動かなければ止まったとみなすので、それより長くする。
+ */
+const TOUCH_REST_MS = 150;
+
+/**
+ * 1 本の指で from から to へドラッグする（CDP のタッチ。Playwright にはタッチのドラッグがない）。
+ * 人が物を置くときと同じく、to で止まってから指を離す。
+ */
+export async function touchDrag(
+  page: Page,
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  steps = 10,
+): Promise<void> {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] });
+  for (let i = 1; i <= steps; i++) {
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [
+        { x: from.x + ((to.x - from.x) * i) / steps, y: from.y + ((to.y - from.y) * i) / steps },
+      ],
+    });
+  }
+  await page.waitForTimeout(TOUCH_REST_MS);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+}

@@ -4,7 +4,7 @@
  */
 
 import { expect, test, type Page } from '@playwright/test';
-import { createRectSite, edgeLabelCenters, fillNumber, stubGsi } from './helpers';
+import { createRectSite, edgeLabelCenters, fillNumber, stubGsi, touchDrag } from './helpers';
 
 function watchErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -236,15 +236,7 @@ test.describe('スマートフォンの画面', () => {
     const label = await buildingLabelCenter(page);
     // ラベルの少し下（建物の本体）を 1 本の指でつかんで右へ
     const from = { x: label.x, y: label.y + 12 };
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] });
-    for (let i = 1; i <= 10; i++) {
-      await cdp.send('Input.dispatchTouchEvent', {
-        type: 'touchMove',
-        touchPoints: [{ x: from.x + 4 * i, y: from.y }],
-      });
-    }
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await touchDrag(page, from, { x: from.x + 40, y: from.y });
     await expect.poll(async () => Number(await cx.inputValue()) - x0).toBeGreaterThan(1);
     // 地図は動いていない（敷地の面積も同じ）
     await expect(page.getByTestId('site-area')).toHaveText('1,500.00 ㎡');

@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:gas": "tsc -b && vite build --mode gas && node --import ./bench/register.mjs scripts/gas/build.ts",
     "preview": "vite preview",
     "typecheck": "tsc -b --pretty",
     "lint": "eslint .",
@@ -19,6 +20,7 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test --trace off",
     "test:e2e:preview": "E2E_TARGET=preview playwright test --trace off",
+    "test:e2e:gas": "E2E_TARGET=gas playwright test --trace off",
     "gen:projection-ref": "python3 scripts/gen_projection_ref.py > tests/fixtures/projection_ref.json",
     "bench": "node --import ./bench/register.mjs bench/run.ts"
   },

@@ -8,9 +8,10 @@
 import type { jsPDF } from 'jspdf';
 import type { Vec2 } from '../geo/vec';
 import { drawSheet, type PaintMode, type Pen, type RGB, type SheetInput } from './pdf';
+import { PDF_FONT_FILE } from './pdfFontFile';
 import { PAPER } from './pdfSheet';
 
-export const PDF_FONT_FILE = 'NotoSansJP-Regular-subset.ttf';
+export { PDF_FONT_FILE };
 export const PDF_FONT_NAME = 'NotoSansJP';
 
 /** ArrayBuffer → base64（jsPDF の addFileToVFS に渡す形） */
@@ -99,9 +100,9 @@ export function buildPdf(Ctor: JsPdfCtor, fontBase64: string, input: SheetInput)
 
 let fontCache: Promise<string> | null = null;
 
-/** 画面から PDF を作る（jsPDF とフォントをここで読み込む） */
-export async function createPdfBlob(input: SheetInput, baseUrl: string): Promise<Blob> {
-  fontCache ??= fetch(`${baseUrl}fonts/${PDF_FONT_FILE}`).then(async (r) => {
+/** 画面から PDF を作る（jsPDF とフォントをここで読み込む。fontUrl は src/platform/pdfFont） */
+export async function createPdfBlob(input: SheetInput, fontUrl: string): Promise<Blob> {
+  fontCache ??= fetch(fontUrl).then(async (r) => {
     if (!r.ok) throw new Error(`フォントを読み込めませんでした（${r.status}）`);
     return arrayBufferToBase64(await r.arrayBuffer());
   });
